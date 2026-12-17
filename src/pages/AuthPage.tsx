@@ -2,12 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { VoidKeyLogo } from '../components/VoidKeyLogo';
-import { ArrowRight, AlertCircle, Loader2 } from 'lucide-react';
+import { Button } from '../components/ui/Button';
+import { Input } from '../components/ui/Input';
+import { AlertCircle, Loader2 } from 'lucide-react';
 
 export const AuthPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialMode = searchParams.get('mode') === 'signup' ? 'signup' : 'login';
-  const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
+  const mode: 'login' | 'signup' =
+    searchParams.get('mode') === 'signup' ? 'signup' : 'login';
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -19,26 +21,19 @@ export const AuthPage: React.FC = () => {
   const { login, signup, isAuthenticated, sessionExpired, clearSessionExpired } = useAuth();
   const navigate = useNavigate();
 
-  const backendBase = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080').replace(/\/api\/?$/, '');
+  const backendBase = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080').replace(
+    /\/api\/?$/,
+    ''
+  );
   const googleOAuthUrl = `${backendBase}/oauth2/authorization/google`;
 
-  // Redirect if already authenticated
   useEffect(() => {
     if (isAuthenticated) {
       navigate('/dashboard', { replace: true });
     }
   }, [isAuthenticated, navigate]);
 
-  // Sync mode with URL search params
-  useEffect(() => {
-    const urlMode = searchParams.get('mode');
-    if (urlMode === 'signup' || urlMode === 'login') {
-      setMode(urlMode);
-    }
-  }, [searchParams]);
-
   const toggleMode = (newMode: 'login' | 'signup') => {
-    setMode(newMode);
     setError(null);
     setSearchParams({ mode: newMode });
   };
@@ -48,22 +43,22 @@ export const AuthPage: React.FC = () => {
     setError(null);
 
     if (!email || !password) {
-      setError('Please fill in all required fields.');
+      setError('Please enter your email and password.');
       return;
     }
 
     if (mode === 'signup' && !name.trim()) {
-      setError('Please enter your full name.');
+      setError('Please enter your name.');
       return;
     }
 
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
+    // Matches the backend's sign-up rule (SignupRequest: at least 8 characters).
+    if (mode === 'signup' && password.length < 8) {
+      setError('Password must be at least 8 characters.');
       return;
     }
 
     setLoading(true);
-
     try {
       if (mode === 'login') {
         await login(email, password);
@@ -73,205 +68,187 @@ export const AuthPage: React.FC = () => {
       clearSessionExpired();
       navigate('/dashboard', { replace: true });
     } catch (err: unknown) {
-      if (err instanceof Error) {
-        setError(err.message);
-      } else {
-        setError('Authentication request failed. Please check your network connection.');
-      }
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Could not sign in. Please check your connection and try again.'
+      );
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="relative min-h-[calc(100vh-80px)] w-full flex items-center justify-center py-12 px-4 sm:px-6 overflow-hidden bg-[#0A0A0A]">
-      {/* Immersive AI Chromatic Background */}
-      <div className="absolute inset-0 z-0 pointer-events-none">
-        <img
-          src="/colorful-bg.jpg"
-          alt="Atmospheric Background"
-          className="w-full h-full object-cover opacity-60 scale-105"
-        />
-        <div className="absolute inset-0 bg-black/45 backdrop-blur-[2px]" />
-      </div>
+    <div className="min-h-[calc(100vh-56px)] grid lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+      {/* Left: what VoidKey does, shown on wide screens */}
+      <aside className="hidden lg:flex bg-ink flex-col justify-between p-12">
+        <div className="space-y-4 max-w-md">
+          <p className="text-[13px] font-medium text-[#F49A86]">VoidKey</p>
+          <h2 className="font-display text-[40px] leading-[1.08] !text-white">
+            Collect answers. Let the <span className="marker">repeats</span> and the junk come to you.
+          </h2>
+          <p className="text-[15px] text-[#AFBDD0] leading-relaxed">
+            Build forms with show-if rules, share one link, and review flagged duplicates side by side.
+          </p>
+        </div>
 
-      <div className="relative z-10 max-w-md w-full bg-white rounded-3xl border border-white/30 shadow-2xl p-8 sm:p-10 space-y-8">
-        {/* Header with VoidKey Logo & Title */}
-        <div className="text-center space-y-3">
-          <Link to="/" className="inline-block hover:opacity-80 transition-opacity">
-            <VoidKeyLogo size={36} variant="full" color="dark" />
-          </Link>
-          <div className="pt-2">
-            <h1 className="text-2xl font-bold tracking-tight text-neutral-900">
-              {mode === 'login' ? 'Welcome back' : 'Create your account'}
-            </h1>
-            <p className="text-sm text-neutral-500 mt-1">
-              {mode === 'login'
-                ? 'Sign in to manage your forms and logic trees'
-                : 'Start building intelligent conditional forms'}
+        <figure className="bg-white rounded-[10px] p-4 max-w-md shadow-[0_12px_32px_-12px_rgba(0,0,0,0.5)] space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center h-6 px-2 rounded-[5px] bg-[#FEF3C7] text-[#92400E] text-[12px] font-medium">
+              Possible duplicate
+            </span>
+            <span className="text-[12px] text-[#67707E]">Confidence: High</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-[12px] leading-relaxed text-[#18181B]">
+            <p className="bg-[#F5F4EF] rounded-[6px] p-2.5">
+              Severe <mark className="bg-[#FEF08A] rounded-[2px]">muscle</mark>{' '}
+              <mark className="bg-[#FEF08A] rounded-[2px]">pain</mark> two weeks after{' '}
+              <mark className="bg-[#FEF08A] rounded-[2px]">atorvastatin</mark>.
+            </p>
+            <p className="bg-[#F5F4EF] rounded-[6px] p-2.5">
+              <mark className="bg-[#FEF08A] rounded-[2px]">Muscle</mark>{' '}
+              <mark className="bg-[#FEF08A] rounded-[2px]">pain</mark> began 2 weeks into{' '}
+              <mark className="bg-[#FEF08A] rounded-[2px]">atorvastatin</mark>.
             </p>
           </div>
+          <figcaption className="text-[12px] text-[#67707E]">What a flagged pair looks like.</figcaption>
+        </figure>
+      </aside>
+
+      {/* Right: the form */}
+      <div className="bg-canvas flex items-center justify-center py-12 px-4">
+      <div className="card w-full max-w-[400px] p-7 space-y-6">
+        <div className="space-y-2">
+          <Link to="/" className="inline-block hover:opacity-85 transition-opacity">
+            <VoidKeyLogo size={20} variant="full" color="dark" />
+          </Link>
+          <h1 className="font-display text-[26px] leading-tight text-[#101B2A] pt-1">
+            {mode === 'login' ? 'Log in to VoidKey' : 'Create your account'}
+          </h1>
         </div>
 
-        {/* Session Expired Notice */}
         {sessionExpired && (
-          <div className="p-4 bg-neutral-100 border border-neutral-300 rounded-2xl text-neutral-800 flex items-start gap-3 text-xs">
-            <AlertCircle size={16} className="text-neutral-900 shrink-0 mt-0.5" />
-            <div>
-              <div className="font-semibold text-neutral-950">Session expired</div>
-              <div className="text-neutral-600 mt-0.5">
-                Your authorization token has expired. Please sign in again to continue.
-              </div>
-            </div>
+          <div className="p-3 bg-[#FFFBEB] border border-[#FDE68A] rounded-[6px] text-[#92400E] text-[13px] flex items-start gap-2">
+            <AlertCircle size={15} className="shrink-0 mt-0.5" />
+            <span>Your session expired. Please log in again.</span>
           </div>
         )}
 
-        {/* Error State Banner */}
         {error && (
-          <div className="p-4 bg-neutral-100 border border-neutral-400 rounded-2xl text-neutral-900 text-xs flex items-start gap-2.5">
-            <AlertCircle size={16} className="shrink-0 mt-0.5" />
-            <div className="leading-relaxed font-medium">{error}</div>
+          <div className="p-3 bg-[#FEF2F2] border border-[#FECACA] rounded-[6px] text-[#991B1B] text-[13px] flex items-start gap-2">
+            <AlertCircle size={15} className="shrink-0 mt-0.5" />
+            <span>{error}</span>
           </div>
         )}
 
-        {/* 1. Continue with Google Button (Pill-shaped, Authentic Google Logo) */}
-        <div className="space-y-3">
-          <a
-            href={googleOAuthUrl}
-            className="w-full flex items-center justify-center gap-3 py-3 px-5 rounded-full border border-neutral-300 bg-white hover:bg-neutral-50 active:scale-[0.99] text-neutral-800 text-sm font-semibold transition-all shadow-xs cursor-pointer hover:border-neutral-400"
-          >
-            {/* Authentic 4-Color Google G Logo */}
-            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
-              <path
-                fill="#4285F4"
-                d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
-              />
-              <path
-                fill="#34A853"
-                d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
-              />
-              <path
-                fill="#FBBC05"
-                d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
-              />
-              <path
-                fill="#EA4335"
-                d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
-              />
-            </svg>
-            <span>{mode === 'signup' ? 'Sign up with Google' : 'Continue with Google'}</span>
-          </a>
-
-          {/* 2. Visual Divider */}
-          <div className="relative flex py-2 items-center">
-            <div className="flex-grow border-t border-neutral-200"></div>
-            <span className="flex-shrink mx-4 text-xs font-medium text-neutral-400 uppercase tracking-wider">
-              or continue with email
-            </span>
-            <div className="flex-grow border-t border-neutral-200"></div>
-          </div>
-        </div>
-
-        {/* Mode Toggle Pills */}
-        <div className="bg-neutral-100 p-1 rounded-full flex gap-1">
-          <button
-            type="button"
-            onClick={() => toggleMode('login')}
-            className={`flex-1 py-2 text-xs font-semibold rounded-full transition-all ${
-              mode === 'login'
-                ? 'bg-white text-neutral-900 shadow-xs'
-                : 'text-neutral-500 hover:text-neutral-900'
-            }`}
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            onClick={() => toggleMode('signup')}
-            className={`flex-1 py-2 text-xs font-semibold rounded-full transition-all ${
-              mode === 'signup'
-                ? 'bg-white text-neutral-900 shadow-xs'
-                : 'text-neutral-500 hover:text-neutral-900'
-            }`}
-          >
-            Create Account
-          </button>
-        </div>
-
-        {/* 3. Manual Email/Password Form */}
         <form onSubmit={handleSubmit} className="space-y-4">
           {mode === 'signup' && (
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-neutral-700 ml-1">
-                Full Name
-              </label>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Elena Vance"
-                required
-                className="w-full px-5 py-3 bg-neutral-50 border border-neutral-200 rounded-full text-sm text-neutral-900 placeholder-neutral-400 focus:bg-white transition-all"
-              />
-            </div>
+            <Input
+              label="Full name"
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Ada Lovelace"
+              required
+              autoComplete="name"
+            />
           )}
 
-          <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-neutral-700 ml-1">
-              Email Address
-            </label>
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="elena@voidkey.io"
-              required
-              className="w-full px-5 py-3 bg-neutral-50 border border-neutral-200 rounded-full text-sm text-neutral-900 placeholder-neutral-400 focus:bg-white transition-all"
-            />
-          </div>
+          <Input
+            label="Email"
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="you@example.com"
+            required
+            autoComplete="email"
+          />
 
-          <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-neutral-700 ml-1">
-              Password
-            </label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••••••"
-              required
-              className="w-full px-5 py-3 bg-neutral-50 border border-neutral-200 rounded-full text-sm text-neutral-900 placeholder-neutral-400 focus:bg-white transition-all"
-            />
-            <span className="block text-[11px] text-neutral-400 ml-2">
-              Minimum 6 characters
+          <Input
+            label="Password"
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder={mode === 'signup' ? 'At least 8 characters' : 'Your password'}
+            required
+            autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+          />
+
+          <Button
+            type="submit"
+            variant="primary"
+            size="md"
+            disabled={loading}
+            className="w-full"
+          >
+            {loading && <Loader2 size={15} className="animate-spin" />}
+            <span>
+              {loading
+                ? 'Please wait...'
+                : mode === 'login'
+                ? 'Log in'
+                : 'Create account'}
             </span>
-          </div>
-
-          <div className="pt-2">
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-6 bg-[#0A0A0A] hover:bg-neutral-800 text-white text-sm font-medium rounded-full shadow-xs transition-all disabled:opacity-50"
-            >
-              {loading ? (
-                <>
-                  <Loader2 size={16} className="animate-spin" />
-                  <span>Processing...</span>
-                </>
-              ) : (
-                <>
-                  <span>{mode === 'login' ? 'Sign in to VoidKey' : 'Create free account'}</span>
-                  <ArrowRight size={15} />
-                </>
-              )}
-            </button>
-          </div>
+          </Button>
         </form>
 
-        {/* Footer note */}
-        <div className="pt-4 border-t border-neutral-100 text-center text-xs text-neutral-500">
-          <span>By signing in, you agree to VoidKey's platform security policies.</span>
+        <div className="relative flex items-center">
+          <div className="flex-grow border-t border-[#E4E4E7]" />
+          <span className="px-3 text-[12px] text-[#52525B]">or</span>
+          <div className="flex-grow border-t border-[#E4E4E7]" />
         </div>
+
+        <a
+          href={googleOAuthUrl}
+          className="w-full h-9 px-3.5 inline-flex items-center justify-center gap-2.5 rounded-[6px] border border-[#E4E4E7] bg-white hover:bg-[#F4F4F5] text-[14px] font-medium text-[#18181B] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-colors"
+        >
+          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              fill="#4285F4"
+              d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+            />
+            <path
+              fill="#34A853"
+              d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
+            />
+            <path
+              fill="#FBBC05"
+              d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
+            />
+            <path
+              fill="#EA4335"
+              d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
+            />
+          </svg>
+          <span>Continue with Google</span>
+        </a>
+
+        <div className="text-center text-[13px] text-[#52525B] pt-1">
+          {mode === 'login' ? (
+            <>
+              Don&apos;t have an account?{' '}
+              <button
+                type="button"
+                onClick={() => toggleMode('signup')}
+                className="font-medium text-[#CC4A33] hover:text-[#B23D27] hover:underline cursor-pointer"
+              >
+                Sign up
+              </button>
+            </>
+          ) : (
+            <>
+              Already have an account?{' '}
+              <button
+                type="button"
+                onClick={() => toggleMode('login')}
+                className="font-medium text-[#CC4A33] hover:text-[#B23D27] hover:underline cursor-pointer"
+              >
+                Log in
+              </button>
+            </>
+          )}
+        </div>
+      </div>
       </div>
     </div>
   );

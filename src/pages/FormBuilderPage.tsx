@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
@@ -13,39 +13,146 @@ import type {
   AnswerDocument,
   AgentDecision,
 } from '../api/client';
+import { ADDABLE_QUESTION_TYPES, OPERATOR_LABELS, QUESTION_TYPE_LABELS } from '../api/labels';
+import { PageTopBar } from '../components/AppShell';
+import { LogicDiagram } from '../components/LogicDiagram';
+import { Button } from '../components/ui/Button';
+import { Input, Select } from '../components/ui/Input';
+import { Badge } from '../components/ui/Badge';
+import { Tabs } from '../components/ui/Tabs';
+import { Switch } from '../components/ui/Switch';
+import { SidePanel } from '../components/ui/SidePanel';
 import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from '../components/ui/Table';
+import {
+  ArrowLeft,
   Plus,
   Trash2,
   ChevronUp,
   ChevronDown,
-  Save,
+  ChevronRight,
   Search,
-  Cpu,
   Check,
   X,
   ExternalLink,
-  Code,
-  GitBranch,
-  Layers,
+  Copy,
   FileCheck2,
   RefreshCw,
   Loader2,
   AlertCircle,
+  ShieldAlert,
 } from 'lucide-react';
 
-/** Plain-language status for a flag. */
-const STATUS_LABEL: Record<AgentDecision['status'], string> = {
-  PENDING: 'Waiting for your review',
-  ACCEPTED: 'Confirmed',
-  REJECTED: 'Dismissed',
-};
 
-/** The checker's score after reviewer feedback, as a word instead of a bare percentage. */
+/** Common English words skipped when highlighting shared words across duplicate answers. */
+const STOPWORDS = new Set([
+  'that', 'this', 'with', 'from', 'they', 'have', 'been', 'were', 'what',
+  'when', 'where', 'which', 'there', 'their', 'about', 'would', 'could',
+  'should', 'other', 'into', 'more', 'some', 'such', 'only', 'than',
+  'then', 'also', 'very', 'just', 'your', 'will', 'each', 'them', 'here',
+  'does', 'done', 'because', 'before', 'after', 'under', 'over', 'between',
+  'these', 'those', 'being', 'while', 'through', 'during', 'above', 'below',
+]);
+
+function extractSignificantWords(text: string): Set<string> {
+  const tokens = text.toLowerCase().match(/[a-z0-9]{4,}/g) ?? [];
+  return new Set(tokens.filter((w) => !STOPWORDS.has(w)));
+}
+
+function getSharedWords(a: string, b: string): Set<string> {
+  const wordsA = extractSignificantWords(a);
+  const wordsB = extractSignificantWords(b);
+  const shared = new Set<string>();
+  for (const w of wordsA) {
+    if (wordsB.has(w)) shared.add(w);
+  }
+  return shared;
+}
+
+function renderHighlightedAnswer(text: string, sharedWords: Set<string>): React.ReactNode {
+  if (!text) return <span className="text-[#71717A] italic">Empty answer</span>;
+  if (sharedWords.size === 0) return text;
+
+  const parts = text.split(/([a-zA-Z0-9]+)/g);
+  return parts.map((part, idx) => {
+    const normalized = part.toLowerCase();
+    if (part.length >= 4 && sharedWords.has(normalized)) {
+      return (
+        <mark
+          key={idx}
+          className="bg-[#FEF08A] text-[#18181B] rounded-[3px] px-0.5 font-medium"
+        >
+          {part}
+        </mark>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
 function confidenceLabel(score: number): 'High' | 'Medium' | 'Low' {
   if (score >= 0.7) return 'High';
   if (score >= 0.4) return 'Medium';
   return 'Low';
 }
+
+function formatDateTime(dateIso?: string): string {
+  if (!dateIso) return 'Recent';
+  const d = new Date(dateIso);
+  if (Number.isNaN(d.getTime())) return 'Recent';
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+/** Human-readable rule renderer supporting nested ALL/ANY groups. */
+const RuleSentenceNode: React.FC<{
+  node: LogicNode;
+  questionMap: Map<number, Question>;
+  depth?: number;
+}> = ({ node, questionMap, depth = 0 }) => {
+  if (node.type === 'RULE') {
+    const targetQ = questionMap.get(node.questionId);
+    const label = targetQ ? `"${targetQ.label}"` : `Question #${node.questionId}`;
+    const opLabel = OPERATOR_LABELS[node.operator];
+
+    return (
+      <span>
+        <span className="font-medium text-[#18181B]">{label}</span>{' '}
+        <span className="text-[#52525B]">{opLabel}</span>{' '}
+        <span className="font-medium text-[#18181B]">"{node.expectedValue || ''}"</span>
+      </span>
+    );
+  }
+
+  return (
+    <div className={depth > 0 ? 'mt-1.5 pl-3 border-l-2 border-[#E4E4E7]' : ''}>
+      <div className="text-[#52525B] font-medium">
+        {node.combinator === 'ALL' ? 'all of these:' : 'any of these:'}
+      </div>
+      <ul className="mt-1 space-y-1 pl-4 list-disc marker:text-[#71717A]">
+        {node.children.map((child, idx) => (
+          <li key={idx}>
+            <RuleSentenceNode
+              node={child}
+              questionMap={questionMap}
+              depth={depth + 1}
+            />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+};
 
 export const FormBuilderPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -54,9 +161,12 @@ export const FormBuilderPage: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<'builder' | 'responses' | 'agent'>('builder');
   const [selectedQuestionId, setSelectedQuestionId] = useState<number | null>(null);
+  const [newQuestionType, setNewQuestionType] = useState<QuestionType>('SHORT_TEXT');
+  const [copiedLink, setCopiedLink] = useState(false);
 
-  // Search input state for Responses tab
+  // Responses tab state
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedResponse, setSelectedResponse] = useState<SubmittedResponseItem | null>(null);
 
   // 1. Fetch Form Details
   const {
@@ -69,9 +179,9 @@ export const FormBuilderPage: React.FC = () => {
     enabled: !!formId,
   });
 
-  // Auto-select first question if none selected
   const questions = form?.questions || [];
-  const selectedQuestion = questions.find((q) => q.id === selectedQuestionId) || questions[0] || null;
+  const selectedQuestion =
+    questions.find((q) => q.id === selectedQuestionId) || questions[0] || null;
 
   // 2. Fetch Form Responses
   const {
@@ -81,7 +191,6 @@ export const FormBuilderPage: React.FC = () => {
   } = useQuery<SubmittedResponseItem[]>({
     queryKey: ['responses', formId],
     queryFn: () => api.getResponses(formId),
-    // Load on page open, not only on the Responses tab, so the tab label shows the real count.
     enabled: !!formId,
   });
 
@@ -96,7 +205,6 @@ export const FormBuilderPage: React.FC = () => {
     enabled: false,
   });
 
-  // Error state for question addition
   const [addError, setAddError] = useState<string | null>(null);
 
   // 4. Mutations
@@ -104,7 +212,6 @@ export const FormBuilderPage: React.FC = () => {
     mutationFn: (newQ: { type: QuestionType; label: string; required: boolean }) =>
       api.addQuestion(formId, newQ),
     onSuccess: (created) => {
-      // Optimistically update query data
       queryClient.setQueryData(['form', formId], (old: FormDetail | undefined) => {
         if (!old) return old;
         const exists = old.questions.some((q) => q.id === created.id);
@@ -119,8 +226,9 @@ export const FormBuilderPage: React.FC = () => {
       setAddError(null);
     },
     onError: (err: unknown) => {
-      const msg = err instanceof Error ? err.message : 'Failed to add question. Please try again.';
-      setAddError(msg);
+      setAddError(
+        err instanceof Error ? err.message : 'Failed to add question. Please try again.'
+      );
     },
   });
 
@@ -164,10 +272,28 @@ export const FormBuilderPage: React.FC = () => {
     },
   });
 
-  // 5. AI Agent Analysis & Feedback
+  // 5. Duplicates & spam check state
   const [decisions, setDecisions] = useState<AgentDecision[]>([]);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [agentMsg, setAgentMsg] = useState<string | null>(null);
+
+  // Show suggestions saved by an earlier check as soon as the page opens, so the
+  // review tab isn't empty until "Check responses" is clicked again.
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getPendingDecisions(formId)
+      .then((saved) => {
+        // Never overwrite results from a check the user started meanwhile.
+        if (!cancelled) setDecisions((prev) => (prev.length > 0 ? prev : saved));
+      })
+      .catch(() => {
+        /* Not critical: "Check responses" still works. */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [formId]);
 
   const runAnalysis = async () => {
     setIsAnalyzing(true);
@@ -179,7 +305,9 @@ export const FormBuilderPage: React.FC = () => {
         setAgentMsg('All clear: no duplicates or spam found.');
       }
     } catch (err: unknown) {
-      setAgentMsg(err instanceof Error ? err.message : 'The check could not run. Please try again.');
+      setAgentMsg(
+        err instanceof Error ? err.message : 'The check could not run. Please try again.'
+      );
     } finally {
       setIsAnalyzing(false);
     }
@@ -189,14 +317,15 @@ export const FormBuilderPage: React.FC = () => {
     try {
       await api.feedbackDecision(formId, decisionId, accepted);
       setDecisions((prev) =>
-        prev.map((d) => (d.id === decisionId ? { ...d, status: accepted ? 'ACCEPTED' : 'REJECTED' } : d))
+        prev.map((d) =>
+          d.id === decisionId ? { ...d, status: accepted ? 'ACCEPTED' : 'REJECTED' } : d
+        )
       );
     } catch (err) {
       console.error(err);
     }
   };
 
-  // Reorder handlers
   const moveQuestion = (index: number, direction: 'up' | 'down') => {
     if (!form) return;
     const targetIndex = direction === 'up' ? index - 1 : index + 1;
@@ -205,34 +334,42 @@ export const FormBuilderPage: React.FC = () => {
     const newOrder = [...questions];
     const [moved] = newOrder.splice(index, 1);
     newOrder.splice(targetIndex, 0, moved);
-
-    const orderedIds = newOrder.map((q) => q.id);
-    reorderQuestionsMutation.mutate(orderedIds);
+    reorderQuestionsMutation.mutate(newOrder.map((q) => q.id));
   };
 
-  const handleAddQuestion = (type: QuestionType = 'TEXT') => {
+  const handleAddQuestion = (type: QuestionType = newQuestionType) => {
     setAddError(null);
     addQuestionMutation.mutate({
       type,
-      label: `Untitled Question ${questions.length + 1}`,
+      label: `Untitled question ${questions.length + 1}`,
       required: false,
     });
   };
 
+  const handleCopyPublicLink = async () => {
+    if (!form) return;
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/f/${form.id}`);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      setCopiedLink(false);
+    }
+  };
+
+  const pendingDecisions = decisions.filter((d) => d.status === 'PENDING');
+  const reviewedDecisions = decisions.filter((d) => d.status !== 'PENDING');
+  const previewColumns = questions.slice(0, 3);
+
   if (isFormLoading) {
     return (
-      <div className="relative min-h-[calc(100vh-80px)] bg-[#0A0A0A] flex flex-col items-center justify-center p-6 text-center text-xs text-neutral-400 space-y-3 overflow-hidden">
-        <div className="fixed inset-0 z-0 pointer-events-none">
-          <img
-            src="/colorful-bg.jpg"
-            alt="Atmospheric Background"
-            className="w-full h-full object-cover opacity-40 scale-105"
-          />
-          <div className="absolute inset-0 bg-neutral-950/65 backdrop-blur-[2px]" />
-        </div>
-        <div className="relative z-10 flex flex-col items-center gap-3">
-          <Loader2 size={24} className="animate-spin text-white" />
-          <span className="text-sm font-medium text-white">Loading schema #{formId}...</span>
+      <div className="flex-1 flex flex-col">
+        <PageTopBar title="Loading form..." />
+        <div className="flex-1 flex items-center justify-center p-12 text-[14px] text-[#52525B]">
+          <div className="flex items-center gap-2.5">
+            <Loader2 size={18} className="animate-spin text-[#CC4A33]" />
+            <span>Loading form...</span>
+          </div>
         </div>
       </div>
     );
@@ -240,319 +377,254 @@ export const FormBuilderPage: React.FC = () => {
 
   if (formError || !form) {
     return (
-      <div className="relative min-h-[calc(100vh-80px)] bg-[#0A0A0A] flex items-center justify-center p-6 overflow-hidden">
-        <div className="fixed inset-0 z-0 pointer-events-none">
-          <img
-            src="/colorful-bg.jpg"
-            alt="Atmospheric Background"
-            className="w-full h-full object-cover opacity-40 scale-105"
-          />
-          <div className="absolute inset-0 bg-neutral-950/65 backdrop-blur-[2px]" />
-        </div>
-        <div className="relative z-10 max-w-md w-full p-8 bg-white/95 backdrop-blur-md rounded-3xl border border-white/40 text-neutral-900 text-sm space-y-4 shadow-xl text-center">
-          <AlertCircle size={32} className="mx-auto text-neutral-800" />
-          <div className="font-bold text-base text-neutral-900">Failed to load form</div>
-          <div className="text-neutral-500 text-xs">{(formError as Error)?.message || 'Resource not found.'}</div>
-          <Link
-            to="/dashboard"
-            className="inline-block mt-2 px-5 py-2.5 bg-[#0A0A0A] hover:bg-neutral-800 text-white rounded-full text-xs font-semibold shadow-xs transition-all"
-          >
-            ← Return to Dashboard
-          </Link>
+      <div className="flex-1 flex flex-col">
+        <PageTopBar title="Form not found" />
+        <div className="p-6 max-w-lg mx-auto w-full mt-8">
+          <div className="bg-white border border-[#E4E4E7] rounded-[8px] p-6 text-center space-y-3">
+            <AlertCircle size={24} className="mx-auto text-[#991B1B]" />
+            <h2 className="text-[16px] font-semibold text-[#18181B]">Failed to load form</h2>
+            <p className="text-[13px] text-[#52525B]">
+              {(formError as Error)?.message || 'This form could not be found.'}
+            </p>
+            <div className="pt-1">
+              <Link to="/dashboard">
+                <Button variant="secondary" size="sm">
+                  Back to My forms
+                </Button>
+              </Link>
+            </div>
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="relative w-full bg-[#0A0A0A] min-h-[calc(100vh-80px)] flex flex-col overflow-hidden">
-      {/* Immersive AI Chromatic Background */}
-      <div className="fixed inset-0 z-0 pointer-events-none">
-        <img
-          src="/colorful-bg.jpg"
-          alt="Atmospheric Background"
-          className="w-full h-full object-cover opacity-35 scale-105"
+    <div className="flex-1 flex flex-col">
+      {/* Top Bar */}
+      <header className="bg-white border-b border-[#E4E4E7] px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sticky top-0 z-20">
+        <div className="flex items-center gap-3 min-w-0">
+          <Link
+            to="/dashboard"
+            aria-label="Back to My forms"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-[6px] text-[#52525B] hover:text-[#18181B] hover:bg-[#F4F4F5] transition-colors shrink-0"
+          >
+            <ArrowLeft size={16} />
+          </Link>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[#18181B] truncate">
+              {form.title}
+            </h1>
+            <Badge dot variant={form.status === 'PUBLISHED' ? 'teal' : 'neutral'}>
+              {form.status === 'PUBLISHED' ? 'Published' : 'Draft'}
+            </Badge>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <Button variant="secondary" size="sm" onClick={handleCopyPublicLink}>
+            {copiedLink ? <Check size={14} className="text-[#CC4A33]" /> : <Copy size={14} />}
+            <span>{copiedLink ? 'Copied' : 'Copy link'}</span>
+          </Button>
+
+          <Link
+            to={`/f/${form.id}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center h-8 px-3 text-[13px] font-medium gap-1.5 rounded-[6px] bg-white hover:bg-[#F4F4F5] text-[#18181B] border border-[#E4E4E7] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-colors whitespace-nowrap"
+          >
+            <ExternalLink size={14} />
+            <span>View public form</span>
+          </Link>
+
+          {form.status === 'DRAFT' && (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => publishMutation.mutate()}
+              disabled={publishMutation.isPending}
+            >
+              {publishMutation.isPending ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <FileCheck2 size={14} />
+              )}
+              <span>Publish</span>
+            </Button>
+          )}
+        </div>
+      </header>
+
+      {/* Tabs Bar */}
+      <div className="bg-white border-b border-[#E4E4E7] px-6">
+        <Tabs
+          className="border-b-0"
+          activeId={activeTab}
+          onChange={setActiveTab}
+          items={[
+            { id: 'builder', label: 'Questions', count: questions.length },
+            { id: 'responses', label: 'Responses', count: responses?.length ?? 0 },
+            {
+              id: 'agent',
+              label: 'Duplicates & spam',
+              count: pendingDecisions.length > 0 ? pendingDecisions.length : undefined,
+            },
+          ]}
         />
-        <div className="absolute inset-0 bg-neutral-950/65 backdrop-blur-[2px]" />
       </div>
 
-      {/* TOP HEADER TOOLBAR — Fillout Style */}
-      <div className="relative z-10 border-b border-white/10 bg-neutral-950/70 backdrop-blur-md px-6 py-4">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <Link
-              to="/dashboard"
-              className="text-xs font-medium text-neutral-400 hover:text-white px-3 py-1.5 rounded-full hover:bg-white/10 transition-all flex items-center gap-1.5"
-            >
-              ← My forms
-            </Link>
-            <div className="flex items-center gap-2.5">
-              <span className="text-base font-bold text-white truncate max-w-sm sm:max-w-md">
-                {form.title}
-              </span>
-              <span
-                className={`text-[10px] px-2.5 py-0.5 rounded-full uppercase tracking-wider font-semibold ${
-                  form.status === 'PUBLISHED'
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                    : 'bg-white/10 text-neutral-300 border border-white/15'
-                }`}
-              >
-                {form.status}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            {form.status === 'DRAFT' && (
-              <button
-                onClick={() => publishMutation.mutate()}
-                disabled={publishMutation.isPending}
-                className="px-4 py-2 bg-white hover:bg-neutral-100 text-xs font-semibold text-neutral-950 rounded-full transition-all flex items-center gap-1.5 shadow-sm active:scale-95 disabled:opacity-50"
-              >
-                {publishMutation.isPending ? (
-                  <Loader2 size={13} className="animate-spin" />
-                ) : (
-                  <FileCheck2 size={13} />
-                )}
-                <span>Publish</span>
-              </button>
-            )}
-
-            <Link
-              to={`/f/${form.id}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-4 py-2 bg-white/10 hover:bg-white/20 text-xs font-medium text-white border border-white/15 rounded-full transition-all flex items-center gap-1.5 active:scale-95"
-            >
-              <ExternalLink size={13} />
-              <span>Public View</span>
-            </Link>
-          </div>
-        </div>
-      </div>
-
-      {/* PILL TAB SWITCHER */}
-      <div className="relative z-10 px-6 py-3 bg-neutral-950/40 backdrop-blur-sm border-b border-white/10">
-        <div className="max-w-7xl mx-auto flex items-center overflow-x-auto">
-          <div className="bg-white/10 backdrop-blur-md p-1 rounded-full flex gap-1 text-xs border border-white/10">
-            <button
-              onClick={() => setActiveTab('builder')}
-              className={`px-4 py-1.5 rounded-full font-medium transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                activeTab === 'builder'
-                  ? 'bg-white text-neutral-950 shadow-md font-semibold'
-                  : 'text-neutral-300 hover:text-white'
-              }`}
-            >
-              <GitBranch size={13} />
-              <span>Questions & Logic</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('responses')}
-              className={`px-4 py-1.5 rounded-full font-medium transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                activeTab === 'responses'
-                  ? 'bg-white text-neutral-950 shadow-md font-semibold'
-                  : 'text-neutral-300 hover:text-white'
-              }`}
-            >
-              <Layers size={13} />
-              <span>Responses ({responses?.length || 0})</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('agent')}
-              className={`px-4 py-1.5 rounded-full font-medium transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                activeTab === 'agent'
-                  ? 'bg-white text-neutral-950 shadow-md font-semibold'
-                  : 'text-neutral-300 hover:text-white'
-              }`}
-            >
-              <Cpu size={13} />
-              <span>Duplicates & spam</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* TAB CONTENT 1: QUESTION BUILDER & LOGIC AST */}
+      {/* TAB 1: QUESTIONS */}
       {activeTab === 'builder' && (
-        <div className="relative z-10 flex-1 max-w-7xl mx-auto w-full p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* LEFT: QUESTIONS SIDEBAR (4 cols) */}
-          <div className="lg:col-span-4 bg-white/95 backdrop-blur-md rounded-3xl border border-white/40 shadow-xl p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-neutral-600">
+        <div className="flex-1 p-6 max-w-6xl w-full mx-auto grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-6 items-start">
+          {/* Left: Question list */}
+          <div className="bg-white border border-[#E4E4E7] rounded-[8px] shadow-[0_1px_2px_rgba(0,0,0,0.02)] overflow-hidden">
+            <div className="px-4 py-3 border-b border-[#E4E4E7] space-y-2.5">
+              <span className="block text-[13px] font-semibold text-[#18181B]">
                 Questions ({questions.length})
               </span>
-              <button
-                type="button"
-                onClick={() => handleAddQuestion('TEXT')}
-                disabled={addQuestionMutation.isPending}
-                className="px-3.5 py-1.5 bg-[#0A0A0A] hover:bg-neutral-800 active:scale-95 text-white text-xs font-semibold rounded-full shadow-xs transition-all flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-              >
-                {addQuestionMutation.isPending ? (
-                  <Loader2 size={13} className="animate-spin" />
-                ) : (
-                  <Plus size={13} />
-                )}
-                <span>Add</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <label htmlFor="new-question-type" className="sr-only">
+                  New question type
+                </label>
+                <select
+                  id="new-question-type"
+                  value={newQuestionType}
+                  onChange={(e) => setNewQuestionType(e.target.value as QuestionType)}
+                  className="h-8 flex-1 min-w-0 px-2 bg-white border border-[#E4E4E7] rounded-[6px] text-[13px] text-[#18181B]"
+                >
+                  {ADDABLE_QUESTION_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {QUESTION_TYPE_LABELS[t]}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => handleAddQuestion(newQuestionType)}
+                  disabled={addQuestionMutation.isPending}
+                >
+                  {addQuestionMutation.isPending ? (
+                    <Loader2 size={13} className="animate-spin" />
+                  ) : (
+                    <Plus size={13} />
+                  )}
+                  <span>Add</span>
+                </Button>
+              </div>
             </div>
 
             {addError && (
-              <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-2xl flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <AlertCircle size={14} className="shrink-0 text-red-600" />
-                  <span className="truncate">{addError}</span>
-                </div>
+              <div className="m-3 p-2.5 bg-[#FEF2F2] border border-[#FECACA] rounded-[6px] text-[12px] text-[#991B1B] flex items-center justify-between gap-2">
+                <span>{addError}</span>
                 <button
                   type="button"
+                  aria-label="Dismiss error"
                   onClick={() => setAddError(null)}
-                  className="p-1 hover:bg-red-100 rounded-full shrink-0"
+                  className="p-0.5 rounded hover:bg-[#FEE2E2]"
                 >
                   <X size={12} />
                 </button>
               </div>
             )}
 
-            <div className="space-y-2 max-h-[calc(100vh-320px)] overflow-y-auto pr-1">
+            <div className="p-2 space-y-1 max-h-[calc(100vh-260px)] overflow-y-auto">
               {questions.length === 0 ? (
-                <div className="p-6 text-center text-xs text-neutral-500 bg-neutral-50/90 rounded-2xl border border-dashed border-neutral-300 space-y-3">
-                  <div>
-                    <div className="font-semibold text-neutral-900 text-xs">No questions yet</div>
-                    <p className="text-neutral-500 text-[11px] mt-0.5">Click below to create your first question.</p>
-                  </div>
-                  <div className="flex flex-wrap justify-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => handleAddQuestion('TEXT')}
-                      disabled={addQuestionMutation.isPending}
-                      className="px-4 py-2 bg-[#0A0A0A] hover:bg-neutral-800 active:scale-95 text-white text-xs font-semibold rounded-full shadow-sm transition-all flex items-center gap-1.5 cursor-pointer"
-                    >
-                      {addQuestionMutation.isPending ? (
-                        <Loader2 size={13} className="animate-spin" />
-                      ) : (
-                        <Plus size={13} />
-                      )}
-                      <span>+ Add Text Field</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAddQuestion('CHOICE')}
-                      disabled={addQuestionMutation.isPending}
-                      className="px-3.5 py-2 bg-neutral-200 hover:bg-neutral-300 active:scale-95 text-neutral-900 text-xs font-medium rounded-full transition-all cursor-pointer"
-                    >
-                      + Choice
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAddQuestion('NUMBER')}
-                      disabled={addQuestionMutation.isPending}
-                      className="px-3.5 py-2 bg-neutral-200 hover:bg-neutral-300 active:scale-95 text-neutral-900 text-xs font-medium rounded-full transition-all cursor-pointer"
-                    >
-                      + Number
-                    </button>
+                <div className="p-6 text-center space-y-3">
+                  <p className="text-[13px] text-[#52525B]">
+                    No questions yet. Add your first question to start building.
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-1.5">
+                    {ADDABLE_QUESTION_TYPES.map((t, i) => (
+                      <Button
+                        key={t}
+                        variant={i === 0 ? 'primary' : 'secondary'}
+                        size="sm"
+                        onClick={() => handleAddQuestion(t)}
+                        disabled={addQuestionMutation.isPending}
+                      >
+                        {i === 0 && <Plus size={13} />}
+                        <span>{QUESTION_TYPE_LABELS[t]}</span>
+                      </Button>
+                    ))}
                   </div>
                 </div>
               ) : (
-                <>
-                  {questions.map((q, idx) => {
-                    const isSelected = selectedQuestion?.id === q.id;
-                    const hasLogic = !!q.logicJson;
+                questions.map((q, idx) => {
+                  const isSelected = selectedQuestion?.id === q.id;
+                  const hasLogic = !!q.logicJson;
 
-                    return (
-                      <div
-                        key={q.id}
+                  return (
+                    <div
+                      key={q.id}
+                      className={`group rounded-[6px] border transition-colors flex items-center justify-between gap-2 px-2.5 py-2 ${
+                        isSelected
+                          ? 'bg-[#FDF0EC]/60 border-[#F3BFB2]'
+                          : 'bg-white border-transparent hover:bg-[#FAFAF9] hover:border-[#E4E4E7]'
+                      }`}
+                    >
+                      <button
+                        type="button"
                         onClick={() => setSelectedQuestionId(q.id)}
-                        className={`p-3.5 rounded-2xl cursor-pointer transition-all flex items-center justify-between gap-2 border ${
-                          isSelected
-                            ? 'bg-neutral-900 text-white border-neutral-900 shadow-sm'
-                            : 'bg-neutral-50/90 border-neutral-200/80 text-neutral-900 hover:bg-neutral-100/90'
-                        }`}
+                        className="flex items-start gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span className={`text-xs font-bold w-5 shrink-0 ${isSelected ? 'text-neutral-400' : 'text-neutral-400'}`}>
-                            {idx + 1}.
-                          </span>
-                          <div className="min-w-0">
-                            <div className={`text-xs font-semibold truncate ${isSelected ? 'text-white' : 'text-neutral-900'}`}>
-                              {q.label}
-                            </div>
-                            <div className="flex items-center gap-1.5 text-[10px] mt-0.5">
-                              <span className={isSelected ? 'text-neutral-400' : 'text-neutral-500'}>
-                                {q.type}
-                              </span>
-                              {q.required && (
-                                <span className={`font-semibold ${isSelected ? 'text-neutral-300' : 'text-neutral-900'}`}>
-                                  • REQUIRED
-                                </span>
-                              )}
-                              {hasLogic && (
-                                <span className={`px-1.5 py-0.2 rounded-full font-medium ${
-                                  isSelected ? 'bg-neutral-800 text-neutral-300' : 'bg-neutral-200 text-neutral-700'
-                                }`}>
-                                  LOGIC
-                                </span>
-                              )}
-                            </div>
+                        <span className="text-[12px] font-medium text-[#71717A] tabular-nums pt-0.5 w-4 shrink-0">
+                          {idx + 1}.
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[13px] font-medium text-[#18181B] truncate">
+                            {q.label}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px] text-[#52525B]">
+                            <span>{QUESTION_TYPE_LABELS[q.type]}</span>
+                            {q.required && (
+                              <span className="text-[#991B1B] font-medium">Required</span>
+                            )}
+                            {hasLogic && (
+                              <span className="text-[#CC4A33] font-medium">Rule</span>
+                            )}
                           </div>
                         </div>
+                      </button>
 
-                        <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            disabled={idx === 0}
-                            onClick={() => moveQuestion(idx, 'up')}
-                            className={`p-1 rounded-full hover:bg-white/20 disabled:opacity-20 ${
-                              isSelected ? 'text-neutral-300' : 'text-neutral-500'
-                            }`}
-                            title="Move Up"
-                          >
-                            <ChevronUp size={13} />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === questions.length - 1}
-                            onClick={() => moveQuestion(idx, 'down')}
-                            className={`p-1 rounded-full hover:bg-white/20 disabled:opacity-20 ${
-                              isSelected ? 'text-neutral-300' : 'text-neutral-500'
-                            }`}
-                            title="Move Down"
-                          >
-                            <ChevronDown size={13} />
-                          </button>
-                        </div>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0 || reorderQuestionsMutation.isPending}
+                          onClick={() => moveQuestion(idx, 'up')}
+                          aria-label={`Move question ${idx + 1} up`}
+                          className="p-1 rounded-[4px] text-[#52525B] hover:text-[#18181B] hover:bg-[#F4F4F5] disabled:opacity-25 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <ChevronUp size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            idx === questions.length - 1 || reorderQuestionsMutation.isPending
+                          }
+                          onClick={() => moveQuestion(idx, 'down')}
+                          aria-label={`Move question ${idx + 1} down`}
+                          className="p-1 rounded-[4px] text-[#52525B] hover:text-[#18181B] hover:bg-[#F4F4F5] disabled:opacity-25 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <ChevronDown size={14} />
+                        </button>
                       </div>
-                    );
-                  })}
-
-                  <div className="pt-2">
-                    <button
-                      type="button"
-                      onClick={() => handleAddQuestion('TEXT')}
-                      disabled={addQuestionMutation.isPending}
-                      className="w-full py-2.5 px-4 rounded-2xl border border-dashed border-neutral-300 hover:border-neutral-900 bg-neutral-50/80 hover:bg-neutral-100 text-xs font-semibold text-neutral-700 hover:text-neutral-950 transition-all flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-50 cursor-pointer"
-                    >
-                      {addQuestionMutation.isPending ? (
-                        <Loader2 size={13} className="animate-spin" />
-                      ) : (
-                        <Plus size={13} />
-                      )}
-                      <span>+ Add Another Question</span>
-                    </button>
-                  </div>
-                </>
+                    </div>
+                  );
+                })
               )}
             </div>
           </div>
 
-          {/* RIGHT: QUESTION & LOGIC AST WORKBENCH (8 cols) */}
-          <div className="lg:col-span-8 space-y-6">
+          {/* Right: Selected question editor */}
+          <div>
             {selectedQuestion ? (
               <QuestionEditorCard
                 key={selectedQuestion.id}
-                formId={formId}
                 question={selectedQuestion}
                 allQuestions={questions}
+                isSavingQuestion={updateQuestionMutation.isPending}
+                isSavingLogic={setLogicMutation.isPending}
                 onUpdate={(updated) =>
                   updateQuestionMutation.mutate({ qId: selectedQuestion.id, q: updated })
                 }
@@ -562,38 +634,18 @@ export const FormBuilderPage: React.FC = () => {
                 }
               />
             ) : (
-              <div className="p-16 rounded-3xl border border-white/40 bg-white/95 backdrop-blur-md text-center text-xs text-neutral-400 shadow-xl">
-                Select a question on the left or click "+ Add" to configure properties and conditional visibility.
+              <div className="bg-white border border-[#E4E4E7] rounded-[8px] p-12 text-center text-[14px] text-[#52525B]">
+                Select a question on the left or add a new one to edit its label and rules.
               </div>
             )}
           </div>
         </div>
       )}
 
-      {/* TAB CONTENT 2: RESPONSES LEDGER & FULL-TEXT SEARCH */}
+      {/* TAB 2: RESPONSES */}
       {activeTab === 'responses' && (
-        <div className="relative z-10 flex-1 max-w-7xl mx-auto w-full p-6 space-y-6">
-          <div className="bg-white/95 backdrop-blur-md rounded-3xl border border-white/40 p-8 shadow-xl space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <h2 className="text-xl font-bold tracking-tight text-neutral-900">
-                  Submissions & Search
-                </h2>
-                <p className="text-xs text-neutral-500 mt-0.5">
-                  Execute full-text indexing queries across respondent freeform answers.
-                </p>
-              </div>
-
-              <button
-                onClick={() => refetchResponses()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-neutral-100 hover:bg-neutral-200 text-xs font-medium text-neutral-800 rounded-full transition-all shrink-0 cursor-pointer"
-              >
-                <RefreshCw size={13} />
-                <span>Refresh</span>
-              </button>
-            </div>
-
-            {/* Search Input */}
+        <div className="flex-1 p-6 max-w-6xl w-full mx-auto space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -601,64 +653,70 @@ export const FormBuilderPage: React.FC = () => {
                   triggerSearch();
                 }
               }}
-              className="flex gap-2.5"
+              className="flex items-center gap-2 flex-1 max-w-xl"
             >
               <div className="relative flex-1">
-                <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-neutral-400" />
+                <label htmlFor="responses-search" className="sr-only">
+                  Search responses
+                </label>
+                <Search
+                  size={15}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-[#52525B] pointer-events-none"
+                />
                 <input
+                  id="responses-search"
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search respondent keywords (e.g. 'enterprise', 'budget')..."
-                  className="w-full pl-11 pr-4 py-3 bg-neutral-50 border border-neutral-200 rounded-full text-xs text-neutral-900 placeholder-neutral-400 focus:bg-white transition-all"
+                  placeholder="Search inside answers..."
+                  className="w-full h-9 pl-9 pr-3 bg-white border border-[#E4E4E7] rounded-[6px] text-[14px] text-[#18181B] placeholder-[#71717A] shadow-[0_1px_2px_rgba(0,0,0,0.02)] focus:border-[#CC4A33] transition-colors"
                 />
               </div>
-              <button
-                type="submit"
-                disabled={isSearchLoading}
-                className="px-6 py-3 bg-[#0A0A0A] hover:bg-neutral-800 text-white text-xs font-semibold rounded-full shadow-xs transition-all shrink-0 cursor-pointer"
-              >
-                {isSearchLoading ? 'Indexing...' : 'Search'}
-              </button>
+              <Button type="submit" variant="primary" size="md" disabled={isSearchLoading}>
+                {isSearchLoading ? 'Searching...' : 'Search'}
+              </Button>
               {searchResults && (
-                <button
+                <Button
                   type="button"
+                  variant="secondary"
+                  size="md"
                   onClick={() => {
                     setSearchQuery('');
                     queryClient.removeQueries({ queryKey: ['responses-search', formId] });
                   }}
-                  className="px-4 py-3 bg-neutral-100 hover:bg-neutral-200 text-xs font-medium text-neutral-700 rounded-full transition-all cursor-pointer"
                 >
                   Clear
-                </button>
+                </Button>
               )}
             </form>
+
+            <Button variant="secondary" size="md" onClick={() => refetchResponses()}>
+              <RefreshCw size={14} />
+              <span>Refresh</span>
+            </Button>
           </div>
 
-          {/* Search Results Display */}
+          {/* Search Matches */}
           {searchResults && (
-            <div className="bg-white/95 backdrop-blur-md rounded-3xl border border-white/40 p-6 space-y-4 shadow-xl">
-              <div className="text-xs font-bold text-neutral-900 flex items-center justify-between">
-                <span>Search Matches ({searchResults.length})</span>
-                <span className="text-neutral-500 font-normal">Query: "{searchQuery}"</span>
+            <div className="bg-white border border-[#E4E4E7] rounded-[8px] shadow-[0_1px_2px_rgba(0,0,0,0.02)] overflow-hidden">
+              <div className="px-4 py-3 border-b border-[#E4E4E7] bg-[#FAFAF9] flex items-center justify-between text-[13px]">
+                <span className="font-semibold text-[#18181B]">
+                  Search matches ({searchResults.length})
+                </span>
+                <span className="text-[#52525B]">Query: "{searchQuery}"</span>
               </div>
               {searchResults.length === 0 ? (
-                <div className="text-xs text-neutral-400 py-2">
-                  No textual answers matched the query terms.
+                <div className="p-6 text-[13px] text-[#52525B]">
+                  No answers matched "{searchQuery}".
                 </div>
               ) : (
-                <div className="divide-y divide-neutral-100">
+                <div className="divide-y divide-[#E4E4E7]">
                   {searchResults.map((match) => (
-                    <div key={match.id} className="py-3 space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-neutral-900">
-                          {match.questionLabel}
-                        </span>
-                        <span className="text-neutral-400 text-[11px]">ID: {match.id}</span>
+                    <div key={match.id} className="px-4 py-3 space-y-1">
+                      <div className="text-[12px] font-medium text-[#52525B]">
+                        {match.questionLabel}
                       </div>
-                      <div className="p-3 bg-neutral-50 rounded-2xl text-xs text-neutral-800 font-mono">
-                        "{match.value}"
-                      </div>
+                      <div className="text-[14px] text-[#18181B]">{match.value}</div>
                     </div>
                   ))}
                 </div>
@@ -666,183 +724,298 @@ export const FormBuilderPage: React.FC = () => {
             </div>
           )}
 
-          {/* Submissions List */}
-          <div className="bg-white/95 backdrop-blur-md rounded-3xl border border-white/40 shadow-xl p-6 space-y-4">
-            <div className="flex items-center justify-between text-xs font-bold text-neutral-900 border-b border-neutral-100 pb-3">
-              <span>All Submissions ({responses?.length || 0})</span>
-              <span className="text-neutral-400 font-normal">Chronological Order</span>
+          {/* Responses Table */}
+          {isResponsesLoading ? (
+            <div className="bg-white border border-[#E4E4E7] rounded-[8px] p-12 text-center text-[14px] text-[#52525B] space-y-2">
+              <Loader2 size={20} className="animate-spin text-[#CC4A33] mx-auto" />
+              <div>Loading responses...</div>
             </div>
-
-            {isResponsesLoading ? (
-              <div className="p-12 text-center text-xs text-neutral-500">
-                <Loader2 size={20} className="animate-spin text-neutral-900 mx-auto mb-2" />
-                Loading submissions...
-              </div>
-            ) : !responses || responses.length === 0 ? (
-              <div className="p-12 text-center text-xs text-neutral-400">
-                No submissions recorded yet. Test a submission via "Public View".
-              </div>
-            ) : (
-              <div className="space-y-4">
+          ) : !responses || responses.length === 0 ? (
+            <div className="bg-white border border-[#E4E4E7] rounded-[8px] p-12 text-center space-y-2">
+              <div className="text-[15px] font-medium text-[#18181B]">No responses yet</div>
+              <p className="text-[13px] text-[#52525B]">
+                Share your public link to start collecting answers.
+              </p>
+            </div>
+          ) : (
+            <Table>
+              <TableHeader>
+                <tr>
+                  {previewColumns.length > 0 ? (
+                    previewColumns.map((q) => (
+                      <TableHead key={q.id} className="max-w-[220px] truncate">
+                        {q.label}
+                      </TableHead>
+                    ))
+                  ) : (
+                    <TableHead>Submission</TableHead>
+                  )}
+                  <TableHead className="text-right">Submitted</TableHead>
+                </tr>
+              </TableHeader>
+              <TableBody>
                 {responses.map((resp, idx) => (
-                  <div key={resp.id || idx} className="p-5 bg-neutral-50/80 rounded-2xl space-y-3 border border-neutral-200/60">
-                    <div className="flex items-center justify-between text-xs font-semibold text-neutral-900">
-                      <span>Submission #{resp.id}</span>
-                      <span className="text-neutral-400 font-normal">
-                        {resp.submittedAt ? new Date(resp.submittedAt).toLocaleString() : 'Recent'}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                      {questions.map((q) => {
+                  <TableRow
+                    key={resp.id || idx}
+                    clickable
+                    onClick={() => setSelectedResponse(resp)}
+                  >
+                    {previewColumns.length > 0 ? (
+                      previewColumns.map((q) => {
                         const val = resp.answers[q.id];
                         return (
-                          <div
-                            key={q.id}
-                            className="p-3 bg-white rounded-xl border border-neutral-200/70 space-y-1 text-xs"
-                          >
-                            <div className="text-[10px] text-neutral-400 uppercase font-semibold truncate">
-                              {q.label}
-                            </div>
-                            <div className="text-neutral-900 font-medium truncate">
-                              {val !== undefined && val !== '' ? String(val) : (
-                                <span className="text-neutral-400 italic font-normal">Not answered</span>
-                              )}
-                            </div>
-                          </div>
+                          <TableCell key={q.id} className="max-w-[220px] truncate">
+                            {val !== undefined && val !== '' ? (
+                              String(val)
+                            ) : (
+                              <span className="text-[#71717A]">—</span>
+                            )}
+                          </TableCell>
                         );
-                      })}
-                    </div>
-                  </div>
+                      })
+                    ) : (
+                      <TableCell>Response #{resp.id}</TableCell>
+                    )}
+                    <TableCell className="text-right text-[13px] text-[#52525B] whitespace-nowrap">
+                      {formatDateTime(resp.submittedAt)}
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+              </TableBody>
+            </Table>
+          )}
 
-      {/* TAB CONTENT 3: DUPLICATE & SPAM CHECKER */}
-      {activeTab === 'agent' && (
-        <div className="relative z-10 flex-1 max-w-7xl mx-auto w-full p-6 space-y-6">
-          <div className="bg-white/95 backdrop-blur-md rounded-3xl border border-white/40 p-8 shadow-xl space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-              <div className="space-y-2 max-w-xl">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-neutral-100 text-xs font-semibold text-neutral-700">
-                  <Cpu size={14} />
-                  <span>Built-in checker</span>
-                </div>
-                <h2 className="text-2xl font-bold tracking-tight text-neutral-900">
-                  Find duplicates and spam
-                </h2>
-                <p className="text-xs text-neutral-500 leading-relaxed">
-                  Checks every response for answers that repeat another one, and for junk or spam. Runs on your own server; no answers are sent to outside AI services.
-                </p>
-              </div>
-
-              <button
-                onClick={runAnalysis}
-                disabled={isAnalyzing}
-                className="px-6 py-3 bg-[#0A0A0A] hover:bg-neutral-800 text-white text-xs font-semibold rounded-full shadow-xs transition-all disabled:opacity-50 inline-flex items-center gap-2 shrink-0 cursor-pointer"
-              >
-                {isAnalyzing ? (
-                  <>
-                    <Loader2 size={14} className="animate-spin" />
-                    <span>Checking...</span>
-                  </>
-                ) : (
-                  <>
-                    <Cpu size={14} />
-                    <span>Check responses</span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            {agentMsg && (
-              <div className="p-4 bg-neutral-50 border border-neutral-200 rounded-2xl text-xs text-neutral-700">
-                {agentMsg}
-              </div>
-            )}
-          </div>
-
-          {/* Decisions List */}
-          <div className="space-y-4">
-            <div className="flex items-center justify-between text-xs font-bold text-white">
-              <span className="uppercase tracking-wider">To review ({decisions.length})</span>
-              <span className="text-neutral-400 font-normal">Your answers teach the checker what to flag</span>
-            </div>
-
-            {decisions.length === 0 ? (
-              <div className="p-12 bg-white/95 backdrop-blur-md rounded-3xl border border-white/40 text-center text-xs text-neutral-400 space-y-2 shadow-xl">
-                <div>Nothing to review yet.</div>
-                <div>Click "Check responses" above to look for duplicates and spam.</div>
-              </div>
-            ) : (
+          {/* Right-hand SidePanel for full response */}
+          <SidePanel
+            open={!!selectedResponse}
+            onClose={() => setSelectedResponse(null)}
+            title={selectedResponse ? `Response #${selectedResponse.id}` : 'Response'}
+            subtitle={
+              selectedResponse
+                ? `Submitted ${formatDateTime(selectedResponse.submittedAt)}`
+                : undefined
+            }
+          >
+            {selectedResponse && (
               <div className="space-y-4">
-                {decisions.map((dec) => {
-                  const isMerge = dec.actionType === 'SUGGEST_MERGE';
-                  const confidence = confidenceLabel(dec.confidence || 0);
-
+                {questions.map((q, idx) => {
+                  const val = selectedResponse.answers[q.id];
                   return (
                     <div
-                      key={dec.id}
-                      className="bg-white/95 backdrop-blur-md rounded-3xl border border-white/40 p-6 space-y-4 shadow-xl"
+                      key={q.id}
+                      className="pb-4 border-b border-[#E4E4E7] last:border-b-0 space-y-1"
                     >
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-neutral-100 pb-3">
-                        <div className="flex items-center gap-3">
-                          <span
-                            className={`text-xs px-3 py-1 rounded-full font-bold uppercase tracking-wider ${
-                              isMerge
-                                ? 'bg-neutral-900 text-white'
-                                : 'bg-neutral-200 text-neutral-800'
-                            }`}
-                          >
-                            {isMerge ? 'Possible duplicate' : 'Looks like spam'}
-                          </span>
-                          <span
-                            className="text-xs text-neutral-500"
-                            title={`Score ${Math.round((dec.confidence || 0) * 100)}%. It goes down when you dismiss this kind of flag and up when you confirm it.`}
-                          >
-                            Confidence: <strong className="text-neutral-900">{confidence}</strong>
-                          </span>
-                        </div>
-
-                        <div className="text-xs">
-                          <strong className="text-neutral-900">{STATUS_LABEL[dec.status]}</strong>
-                        </div>
+                      <div className="text-[12px] font-medium text-[#52525B]">
+                        {idx + 1}. {q.label}
                       </div>
-
-                      <div className="space-y-1.5">
-                        <div className="text-xs text-neutral-400 uppercase font-semibold">Why it was flagged</div>
-                        <p className="text-xs text-neutral-700 bg-neutral-50 p-3.5 rounded-2xl border border-neutral-200/60 leading-relaxed">
-                          {dec.reasoning}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center justify-end gap-2.5 pt-2">
-                        <button
-                          onClick={() => submitFeedback(dec.id, false)}
-                          disabled={dec.status !== 'PENDING'}
-                          className="px-4 py-2 rounded-full border border-neutral-200 text-xs font-medium text-neutral-700 hover:bg-neutral-50 transition-all disabled:opacity-40 flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <X size={13} />
-                          <span>{isMerge ? 'Not a duplicate' : 'Not spam'}</span>
-                        </button>
-                        <button
-                          onClick={() => submitFeedback(dec.id, true)}
-                          disabled={dec.status !== 'PENDING'}
-                          className="px-5 py-2 rounded-full bg-[#0A0A0A] hover:bg-neutral-800 text-white text-xs font-semibold transition-all disabled:opacity-40 flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Check size={13} />
-                          <span>{isMerge ? 'Yes, duplicate' : 'Yes, spam'}</span>
-                        </button>
+                      <div className="text-[14px] text-[#18181B] whitespace-pre-wrap">
+                        {val !== undefined && val !== '' ? (
+                          String(val)
+                        ) : (
+                          <span className="text-[#71717A] italic">No answer</span>
+                        )}
                       </div>
                     </div>
                   );
                 })}
               </div>
             )}
+          </SidePanel>
+        </div>
+      )}
+
+      {/* TAB 3: DUPLICATES & SPAM */}
+      {activeTab === 'agent' && (
+        <div className="flex-1 p-6 max-w-5xl w-full mx-auto space-y-6">
+          {/* Top Check Bar */}
+          <div className="bg-white border border-[#E4E4E7] rounded-[8px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.02)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <h2 className="text-[16px] font-semibold text-[#18181B]">
+                Duplicates & spam
+              </h2>
+              <p className="text-[13px] text-[#52525B]">
+                Checks every response for repeated answers and spam. Runs on your own server with no outside AI service.
+              </p>
+            </div>
+
+            <Button
+              variant="primary"
+              size="md"
+              onClick={runAnalysis}
+              disabled={isAnalyzing}
+            >
+              {isAnalyzing ? (
+                <>
+                  <Loader2 size={14} className="animate-spin" />
+                  <span>Checking...</span>
+                </>
+              ) : (
+                <>
+                  <ShieldAlert size={14} />
+                  <span>Check responses</span>
+                </>
+              )}
+            </Button>
           </div>
+
+          {agentMsg && (
+            <div className="p-3.5 bg-white border border-[#E4E4E7] rounded-[8px] text-[13px] text-[#18181B]">
+              {agentMsg}
+            </div>
+          )}
+
+          {/* Review Queue */}
+          {decisions.length === 0 ? (
+            <div className="bg-white border border-[#E4E4E7] rounded-[8px] p-12 text-center space-y-2">
+              <div className="text-[15px] font-medium text-[#18181B]">Nothing to review yet</div>
+              <p className="text-[13px] text-[#52525B]">
+                Click "Check responses" above to scan for possible duplicates and spam.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* Pending Flags */}
+              {pendingDecisions.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between text-[13px]">
+                    <span className="font-medium text-[#18181B]">
+                      Waiting for your review ({pendingDecisions.length})
+                    </span>
+                    <span className="text-[12px] text-[#52525B]">
+                      Your choices train the checker for future runs
+                    </span>
+                  </div>
+
+                  {pendingDecisions.map((dec) => {
+                    const isDuplicate = dec.actionType === 'SUGGEST_MERGE';
+                    const confidence = confidenceLabel(dec.confidence || 0);
+                    const firstTarget = dec.targets?.[0] ?? '';
+                    const secondTarget = dec.targets?.[1] ?? '';
+                    const sharedWords = isDuplicate
+                      ? getSharedWords(firstTarget, secondTarget)
+                      : new Set<string>();
+
+                    return (
+                      <div
+                        key={dec.id}
+                        className="bg-white border border-[#E4E4E7] rounded-[8px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.02)] space-y-4"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E4E4E7]">
+                          <div className="flex items-center gap-3">
+                            <Badge variant={isDuplicate ? 'amber' : 'red'}>
+                              {isDuplicate ? 'Possible duplicate' : 'Looks like spam'}
+                            </Badge>
+                            <span
+                              className="text-[12px] text-[#52525B] underline decoration-dotted underline-offset-2 cursor-help"
+                              title={`Score ${Math.round((dec.confidence || 0) * 100)}%. It goes down when you dismiss this kind of flag and up when you confirm it.`}
+                            >
+                              Confidence: <strong className="text-[#18181B]">{confidence}</strong>
+                            </span>
+                          </div>
+                          <span className="text-[12px] text-[#52525B]">
+                            Waiting for your review
+                          </span>
+                        </div>
+
+                        {isDuplicate ? (
+                          <div className="space-y-2">
+                            <div className="text-[12px] text-[#52525B]">
+                              {Math.round(dec.rawScore * 100)}% alike in wording — matching words highlighted
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                              <div className="p-3.5 bg-[#FAFAF9] border border-[#E4E4E7] rounded-[6px] space-y-1">
+                                <div className="text-[11px] font-medium uppercase tracking-wider text-[#52525B]">
+                                  Answer 1
+                                </div>
+                                <div className="text-[14px] text-[#18181B] leading-relaxed whitespace-pre-wrap">
+                                  {renderHighlightedAnswer(firstTarget, sharedWords)}
+                                </div>
+                              </div>
+
+                              <div className="p-3.5 bg-[#FAFAF9] border border-[#E4E4E7] rounded-[6px] space-y-1">
+                                <div className="text-[11px] font-medium uppercase tracking-wider text-[#52525B]">
+                                  Answer 2
+                                </div>
+                                <div className="text-[14px] text-[#18181B] leading-relaxed whitespace-pre-wrap">
+                                  {renderHighlightedAnswer(secondTarget, sharedWords)}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            <p className="text-[13px] text-[#52525B]">
+                              This answer reads like spam or junk:
+                            </p>
+                            <div className="p-3.5 bg-[#FAFAF9] border border-[#E4E4E7] rounded-[6px] text-[14px] text-[#18181B] whitespace-pre-wrap">
+                              {firstTarget}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-end gap-2 pt-1">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => submitFeedback(dec.id, false)}
+                          >
+                            <X size={14} />
+                            <span>{isDuplicate ? 'Not a duplicate' : 'Not spam'}</span>
+                          </Button>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => submitFeedback(dec.id, true)}
+                          >
+                            <Check size={14} />
+                            <span>{isDuplicate ? 'Yes, duplicate' : 'Yes, spam'}</span>
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Collapsed Reviewed Flags */}
+              {reviewedDecisions.length > 0 && (
+                <div className="space-y-2 pt-2">
+                  <div className="text-[12px] font-medium text-[#52525B]">
+                    Reviewed ({reviewedDecisions.length})
+                  </div>
+                  <div className="bg-white border border-[#E4E4E7] rounded-[8px] divide-y divide-[#E4E4E7]">
+                    {reviewedDecisions.map((dec) => {
+                      const isDuplicate = dec.actionType === 'SUGGEST_MERGE';
+                      const isConfirmed = dec.status === 'ACCEPTED';
+                      const snippet = dec.targets?.[0] ?? '';
+
+                      return (
+                        <div
+                          key={dec.id}
+                          className="px-4 py-2.5 flex items-center justify-between gap-4 text-[13px]"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Badge variant={isConfirmed ? 'green' : 'grey'}>
+                              {isConfirmed ? 'Confirmed' : 'Dismissed'}
+                            </Badge>
+                            <span className="text-[#52525B] shrink-0">
+                              {isDuplicate ? 'Possible duplicate' : 'Looks like spam'}
+                            </span>
+                            <span className="text-[#18181B] truncate">
+                              "{snippet}"
+                            </span>
+                          </div>
+                          <span className="text-[12px] text-[#52525B] shrink-0">
+                            Confidence: {confidenceLabel(dec.confidence || 0)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -850,329 +1023,445 @@ export const FormBuilderPage: React.FC = () => {
 };
 
 // ---------------------------------------------------------
-// QUESTION EDITOR CARD & LOGIC TREE (FILLOUT / TYPEFORM STYLE)
+// QUESTION EDITOR & RECURSIVE CONDITIONAL LOGIC BUILDER
 // ---------------------------------------------------------
 
 interface QuestionEditorCardProps {
-  formId: number;
   question: Question;
   allQuestions: Question[];
+  isSavingQuestion: boolean;
+  isSavingLogic: boolean;
   onUpdate: (data: { label: string; required: boolean }) => void;
   onDelete: () => void;
   onSaveLogic: (logic: LogicNode | null) => void;
 }
 
+function createDefaultRule(otherQuestions: Question[]): LogicRule {
+  return {
+    type: 'RULE',
+    questionId: otherQuestions[0]?.id ?? 0,
+    operator: 'EQUALS',
+    expectedValue: '',
+  };
+}
+
+const LogicGroupEditor: React.FC<{
+  node: LogicNode;
+  otherQuestions: Question[];
+  onChange: (next: LogicNode) => void;
+  onRemove?: () => void;
+  depth?: number;
+}> = ({ node, otherQuestions, onChange, onRemove, depth = 0 }) => {
+  if (node.type === 'RULE') {
+    const isNumeric = node.operator === 'GREATER_THAN' || node.operator === 'LESS_THAN';
+    return (
+      <div className="p-3 bg-[#FAFAF9] border border-[#E4E4E7] rounded-[6px] space-y-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <Select
+            label="Question"
+            value={node.questionId}
+            onChange={(e) => onChange({ ...node, questionId: Number(e.target.value) })}
+          >
+            {otherQuestions.map((q) => (
+              <option key={q.id} value={q.id}>
+                {q.label}
+              </option>
+            ))}
+          </Select>
+
+          <Select
+            label="Condition"
+            value={node.operator}
+            onChange={(e) =>
+              onChange({ ...node, operator: e.target.value as LogicRule['operator'] })
+            }
+          >
+            {(Object.keys(OPERATOR_LABELS) as LogicRule['operator'][]).map((op) => (
+              <option key={op} value={op}>
+                {OPERATOR_LABELS[op]}
+              </option>
+            ))}
+          </Select>
+
+          <Input
+            label="Value"
+            type={isNumeric ? 'number' : 'text'}
+            value={node.expectedValue}
+            onChange={(e) => onChange({ ...node, expectedValue: e.target.value })}
+            placeholder={isNumeric ? 'e.g. 60' : 'e.g. Yes'}
+          />
+        </div>
+
+        {onRemove && (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={onRemove}
+              className="text-[12px] text-[#991B1B] hover:underline cursor-pointer"
+            >
+              Remove rule
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const updateChild = (idx: number, nextChild: LogicNode) => {
+    const children = [...node.children];
+    children[idx] = nextChild;
+    onChange({ ...node, children });
+  };
+
+  const removeChild = (idx: number) => {
+    if (node.children.length <= 1) return;
+    onChange({
+      ...node,
+      children: node.children.filter((_, i) => i !== idx),
+    });
+  };
+
+  return (
+    <div
+      className={`p-3.5 rounded-[6px] border border-[#E4E4E7] space-y-3 ${
+        depth > 0 ? 'bg-white' : 'bg-[#FAFAF9]'
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="text-[12px] font-medium text-[#52525B]">Match</span>
+          <select
+            aria-label="Group combinator"
+            value={node.combinator}
+            onChange={(e) =>
+              onChange({ ...node, combinator: e.target.value as 'ALL' | 'ANY' })
+            }
+            className="h-8 px-2.5 bg-white border border-[#E4E4E7] rounded-[6px] text-[13px] font-medium text-[#18181B]"
+          >
+            <option value="ALL">All of these</option>
+            <option value="ANY">Any of these</option>
+          </select>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() =>
+              onChange({
+                ...node,
+                children: [...node.children, createDefaultRule(otherQuestions)],
+              })
+            }
+          >
+            <Plus size={12} />
+            <span>Add rule</span>
+          </Button>
+          {depth < 2 && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                onChange({
+                  ...node,
+                  children: [
+                    ...node.children,
+                    {
+                      type: 'GROUP',
+                      combinator: 'ALL',
+                      children: [createDefaultRule(otherQuestions)],
+                    } satisfies LogicGroup,
+                  ],
+                })
+              }
+            >
+              <Plus size={12} />
+              <span>Add group</span>
+            </Button>
+          )}
+          {onRemove && (
+            <button
+              type="button"
+              onClick={onRemove}
+              className="text-[12px] text-[#991B1B] hover:underline cursor-pointer"
+            >
+              Remove group
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="space-y-2.5 pl-3 border-l-2 border-[#E4E4E7]">
+        {node.children.map((child, idx) => (
+          <LogicGroupEditor
+            key={idx}
+            node={child}
+            otherQuestions={otherQuestions}
+            depth={depth + 1}
+            onChange={(nextChild) => updateChild(idx, nextChild)}
+            onRemove={node.children.length > 1 ? () => removeChild(idx) : undefined}
+          />
+        ))}
+      </div>
+    </div>
+  );
+};
+
 const QuestionEditorCard: React.FC<QuestionEditorCardProps> = ({
   question,
   allQuestions,
+  isSavingQuestion,
+  isSavingLogic,
   onUpdate,
   onDelete,
   onSaveLogic,
 }) => {
   const [label, setLabel] = useState(question.label);
   const [required, setRequired] = useState(question.required);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const otherQuestions = allQuestions.filter((q) => q.id !== question.id);
+  const questionMap = useMemo(
+    () => new Map(allQuestions.map((q) => [q.id, q])),
+    [allQuestions]
+  );
 
-  const [logicMode, setLogicMode] = useState<'NONE' | 'RULE' | 'GROUP'>(() => {
-    if (!question.logicJson) return 'NONE';
-    return question.logicJson.type;
-  });
+  const [draftLogic, setDraftLogic] = useState<LogicNode | null>(question.logicJson);
+  const [isEditingLogic, setIsEditingLogic] = useState<boolean>(false);
+  const [showDiagram, setShowDiagram] = useState<boolean>(false);
 
-  const [ruleQId, setRuleQId] = useState<number>(() => {
-    if (question.logicJson?.type === 'RULE') return question.logicJson.questionId;
-    return otherQuestions[0]?.id || 0;
-  });
-  const [ruleOp, setRuleOp] = useState<LogicRule['operator']>(() => {
-    if (question.logicJson?.type === 'RULE') return question.logicJson.operator;
-    return 'EQUALS';
-  });
-  const [ruleVal, setRuleVal] = useState<string>(() => {
-    if (question.logicJson?.type === 'RULE') return question.logicJson.expectedValue;
-    return '';
-  });
+  const logicMode: 'NONE' | 'RULE' | 'GROUP' = !draftLogic ? 'NONE' : draftLogic.type;
 
-  const [groupCombinator, setGroupCombinator] = useState<'ALL' | 'ANY'>('ALL');
+  const setMode = (mode: 'NONE' | 'RULE' | 'GROUP') => {
+    if (mode === 'NONE') {
+      setDraftLogic(null);
+      return;
+    }
+    if (mode === 'RULE') {
+      if (draftLogic?.type === 'RULE') return;
+      if (draftLogic?.type === 'GROUP' && draftLogic.children[0]?.type === 'RULE') {
+        setDraftLogic(draftLogic.children[0]);
+      } else {
+        setDraftLogic(createDefaultRule(otherQuestions));
+      }
+      return;
+    }
+    if (mode === 'GROUP') {
+      if (draftLogic?.type === 'GROUP') return;
+      const firstChild =
+        draftLogic?.type === 'RULE' ? draftLogic : createDefaultRule(otherQuestions);
+      setDraftLogic({
+        type: 'GROUP',
+        combinator: 'ALL',
+        children: [firstChild],
+      });
+    }
+  };
 
   const handleSaveProperties = (e: React.FormEvent) => {
     e.preventDefault();
-    onUpdate({ label, required });
+    if (!label.trim()) return;
+    onUpdate({ label: label.trim(), required });
   };
 
   const handleSaveLogicTree = () => {
-    if (logicMode === 'NONE') {
-      onSaveLogic(null);
-      return;
-    }
-
-    if (logicMode === 'RULE') {
-      const node: LogicRule = {
-        type: 'RULE',
-        questionId: ruleQId,
-        operator: ruleOp,
-        expectedValue: ruleVal,
-      };
-      onSaveLogic(node);
-      return;
-    }
-
-    if (logicMode === 'GROUP') {
-      const node: LogicGroup = {
-        type: 'GROUP',
-        combinator: groupCombinator,
-        children: [
-          {
-            type: 'RULE',
-            questionId: ruleQId,
-            operator: ruleOp,
-            expectedValue: ruleVal,
-          },
-        ],
-      };
-      onSaveLogic(node);
-    }
-  };
-
-  const currentLogicJson = (): LogicNode | null => {
-    if (logicMode === 'NONE') return null;
-    if (logicMode === 'RULE') {
-      return {
-        type: 'RULE',
-        questionId: ruleQId,
-        operator: ruleOp,
-        expectedValue: ruleVal,
-      };
-    }
-    return {
-      type: 'GROUP',
-      combinator: groupCombinator,
-      children: [
-        {
-          type: 'RULE',
-          questionId: ruleQId,
-          operator: ruleOp,
-          expectedValue: ruleVal,
-        },
-      ],
-    };
+    onSaveLogic(draftLogic);
+    setIsEditingLogic(false);
   };
 
   return (
-    <div className="bg-white/95 backdrop-blur-md rounded-3xl border border-white/40 shadow-xl p-8 space-y-8">
+    <div className="space-y-5">
       {/* Question Properties */}
-      <form onSubmit={handleSaveProperties} className="space-y-5">
-        <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
-          <div className="text-xs font-bold uppercase tracking-wider text-neutral-500">
-            Question Configuration · ID #{question.id}
+      <div className="bg-white border border-[#E4E4E7] rounded-[8px] shadow-[0_1px_2px_rgba(0,0,0,0.02)] p-6 space-y-5">
+        <div className="flex items-center justify-between border-b border-[#E4E4E7] pb-3.5">
+          <div className="flex items-center gap-2">
+            <h2 className="text-[15px] font-semibold text-[#18181B]">Question settings</h2>
+            <Badge variant="neutral">{QUESTION_TYPE_LABELS[question.type]}</Badge>
           </div>
-          <button
-            type="button"
-            onClick={onDelete}
-            className="p-1.5 rounded-full text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors"
-            title="Delete Question"
-          >
-            <Trash2 size={16} />
-          </button>
+
+          {confirmDelete ? (
+            <div className="flex items-center gap-2">
+              <span className="text-[12px] text-[#52525B]">Delete this question?</span>
+              <Button variant="danger" size="sm" onClick={onDelete}>
+                Confirm delete
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setConfirmDelete(false)}
+              >
+                Cancel
+              </Button>
+            </div>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setConfirmDelete(true)}
+              aria-label="Delete question"
+            >
+              <Trash2 size={14} className="text-[#991B1B]" />
+              <span className="text-[#991B1B]">Delete</span>
+            </Button>
+          )}
         </div>
 
-        <div className="space-y-4">
-          <div className="space-y-1.5">
-            <label className="block text-xs font-semibold text-neutral-700 ml-1">
-              Question Title / Prompt *
-            </label>
-            <input
-              type="text"
-              value={label}
-              onChange={(e) => setLabel(e.target.value)}
-              required
-              className="w-full px-5 py-3 bg-neutral-50 border border-neutral-200 rounded-full text-sm text-neutral-900 focus:bg-white transition-all"
+        <form onSubmit={handleSaveProperties} className="space-y-4">
+          <Input
+            label="Question label"
+            type="text"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            required
+          />
+
+          <div className="pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <Switch
+              checked={required}
+              onCheckedChange={setRequired}
+              label="Required question"
+              description="Respondents must answer before submitting."
             />
+
+            <Button type="submit" variant="primary" size="md" disabled={isSavingQuestion}>
+              {isSavingQuestion && <Loader2 size={14} className="animate-spin" />}
+              <span>{isSavingQuestion ? 'Saving...' : 'Save question'}</span>
+            </Button>
+          </div>
+        </form>
+      </div>
+
+      {/* Conditional Visibility Rule */}
+      <div className="bg-white border border-[#E4E4E7] rounded-[8px] shadow-[0_1px_2px_rgba(0,0,0,0.02)] p-6 space-y-4">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <h2 className="text-[15px] font-semibold text-[#18181B]">
+              Conditional visibility
+            </h2>
+            <p className="text-[12px] text-[#52525B] mt-0.5">
+              Choose when this question appears to respondents.
+            </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-neutral-700 ml-1">
-                Data Type
-              </label>
-              <div className="px-5 py-3 bg-neutral-50 border border-neutral-200 rounded-full text-xs font-medium text-neutral-800">
-                {question.type}
-              </div>
-            </div>
-
-            <div className="flex items-center pt-6">
-              <label className="flex items-center gap-2.5 cursor-pointer text-xs font-medium text-neutral-800">
-                <input
-                  type="checkbox"
-                  checked={required}
-                  onChange={(e) => setRequired(e.target.checked)}
-                  className="w-4 h-4 rounded-sm accent-black"
-                />
-                <span>Required Question</span>
-              </label>
-            </div>
-          </div>
+          {otherQuestions.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setIsEditingLogic((v) => !v)}
+              className="text-[13px] font-medium text-[#CC4A33] hover:text-[#B23D27] hover:underline cursor-pointer shrink-0"
+            >
+              {isEditingLogic ? 'Done' : 'Edit'}
+            </button>
+          )}
         </div>
 
-        <div className="flex justify-end pt-2">
-          <button
-            type="submit"
-            className="px-5 py-2.5 bg-[#0A0A0A] hover:bg-neutral-800 text-white text-xs font-semibold rounded-full shadow-xs transition-all flex items-center gap-1.5"
-          >
-            <Save size={13} />
-            <span>Save Question</span>
-          </button>
-        </div>
-      </form>
-
-      {/* Conditional Logic AST Builder */}
-      <div className="space-y-4 pt-6 border-t border-neutral-100">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-neutral-900">
-            <GitBranch size={14} />
-            <span>Conditional Logic Tree</span>
-          </div>
-          <span className="text-[11px] text-neutral-400">
-            Evaluated before displaying to respondents
-          </span>
+        {/* Readable Rule Summary */}
+        <div className="p-3.5 bg-[#FAFAF9] border border-[#E4E4E7] rounded-[6px] text-[13px] text-[#18181B]">
+          {!question.logicJson ? (
+            <span className="text-[#52525B]">Always show this question.</span>
+          ) : (
+            <div>
+              <span className="text-[#52525B]">Show this question if </span>
+              <RuleSentenceNode
+                node={question.logicJson}
+                questionMap={questionMap}
+              />
+            </div>
+          )}
         </div>
 
-        {otherQuestions.length === 0 ? (
-          <div className="p-4 bg-neutral-50 rounded-2xl text-xs text-neutral-500">
-            Add at least one antecedent question to construct visibility branching rules.
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {/* Logic Type Pills */}
-            <div className="bg-neutral-100 p-1 rounded-full flex gap-1 text-xs">
-              <button
-                type="button"
-                onClick={() => setLogicMode('NONE')}
-                className={`flex-1 py-1.5 rounded-full font-medium transition-all ${
-                  logicMode === 'NONE'
-                    ? 'bg-white text-neutral-950 font-semibold shadow-xs'
-                    : 'text-neutral-600 hover:text-neutral-950'
-                }`}
-              >
-                Always Visible
-              </button>
-              <button
-                type="button"
-                onClick={() => setLogicMode('RULE')}
-                className={`flex-1 py-1.5 rounded-full font-medium transition-all ${
-                  logicMode === 'RULE'
-                    ? 'bg-white text-neutral-950 font-semibold shadow-xs'
-                    : 'text-neutral-600 hover:text-neutral-950'
-                }`}
-              >
-                Single Rule
-              </button>
-              <button
-                type="button"
-                onClick={() => setLogicMode('GROUP')}
-                className={`flex-1 py-1.5 rounded-full font-medium transition-all ${
-                  logicMode === 'GROUP'
-                    ? 'bg-white text-neutral-950 font-semibold shadow-xs'
-                    : 'text-neutral-600 hover:text-neutral-950'
-                }`}
-              >
-                Combinator Group (AST)
-              </button>
+        {otherQuestions.length === 0 && (
+          <p className="text-[12px] text-[#52525B]">
+            Add at least one other question to create a visibility rule.
+          </p>
+        )}
+
+        {/* Rule Editor */}
+        {isEditingLogic && otherQuestions.length > 0 && (
+          <div className="pt-2 space-y-4 border-t border-[#E4E4E7]">
+            <div
+              role="group"
+              aria-label="Rule mode"
+              className="inline-flex items-center bg-[#F4F4F5] p-0.5 rounded-[6px] border border-[#E4E4E7]"
+            >
+              {(
+                [
+                  { id: 'NONE', label: 'Always show' },
+                  { id: 'RULE', label: 'Single rule' },
+                  { id: 'GROUP', label: 'Group (all / any)' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setMode(opt.id)}
+                  className={`px-3 py-1.5 rounded-[5px] text-[13px] font-medium transition-colors cursor-pointer ${
+                    logicMode === opt.id
+                      ? 'bg-white text-[#18181B] shadow-[0_1px_2px_rgba(0,0,0,0.04)]'
+                      : 'text-[#52525B] hover:text-[#18181B]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
 
-            {/* Rule Config */}
-            {logicMode !== 'NONE' && (
-              <div className="p-6 bg-neutral-50 rounded-2xl border border-neutral-200/80 space-y-4 text-xs">
-                {logicMode === 'GROUP' && (
-                  <div className="flex items-center gap-3">
-                    <span className="text-neutral-500 font-semibold uppercase text-[10px]">
-                      Group Combinator:
-                    </span>
-                    <select
-                      value={groupCombinator}
-                      onChange={(e) => setGroupCombinator(e.target.value as 'ALL' | 'ANY')}
-                      className="px-4 py-2 bg-white border border-neutral-200 rounded-full text-xs text-neutral-900 font-medium"
-                    >
-                      <option value="ALL">ALL (Conjunction / AND)</option>
-                      <option value="ANY">ANY (Disjunction / OR)</option>
-                    </select>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="space-y-1">
-                    <span className="text-[11px] text-neutral-500 ml-1">IF Question</span>
-                    <select
-                      value={ruleQId}
-                      onChange={(e) => setRuleQId(Number(e.target.value))}
-                      className="w-full px-4 py-2.5 bg-white border border-neutral-200 rounded-full text-xs text-neutral-900 font-medium"
-                    >
-                      {otherQuestions.map((q) => (
-                        <option key={q.id} value={q.id}>
-                          #{q.id}: {q.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="space-y-1">
-                    <span className="text-[11px] text-neutral-500 ml-1">Operator</span>
-                    <select
-                      value={ruleOp}
-                      onChange={(e) => setRuleOp(e.target.value as LogicRule['operator'])}
-                      className="w-full px-4 py-2.5 bg-white border border-neutral-200 rounded-full text-xs text-neutral-900 font-medium"
-                    >
-                      <option value="EQUALS">EQUALS</option>
-                      <option value="NOT_EQUALS">NOT_EQUALS</option>
-                      <option value="CONTAINS">CONTAINS</option>
-                      <option value="IS_TRUE">IS_TRUE</option>
-                      <option value="IS_FALSE">IS_FALSE</option>
-                    </select>
-                  </div>
-
-                  <div className="space-y-1">
-                    <span className="text-[11px] text-neutral-500 ml-1">Expected Value</span>
-                    <input
-                      type="text"
-                      value={ruleVal}
-                      onChange={(e) => setRuleVal(e.target.value)}
-                      placeholder="e.g. Yes"
-                      className="w-full px-4 py-2 bg-white border border-neutral-200 rounded-full text-xs text-neutral-900 font-medium"
-                    />
-                  </div>
-                </div>
-
-                <div className="text-[11px] text-neutral-500 pt-1">
-                  THEN: Reveal <strong>"{question.label}"</strong> when condition evaluates to true.
-                </div>
-              </div>
+            {draftLogic && (
+              <LogicGroupEditor
+                node={draftLogic}
+                otherQuestions={otherQuestions}
+                onChange={(next) => setDraftLogic(next)}
+              />
             )}
 
-            {/* AST JSON Preview */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] text-neutral-500">
-                <span className="flex items-center gap-1 font-medium">
-                  <Code size={13} />
-                  Compiled AST Shape (JSON)
-                </span>
-                <span>Deterministic</span>
-              </div>
-              <pre className="p-4 bg-neutral-950 text-neutral-100 rounded-2xl font-mono text-[11px] overflow-x-auto border border-neutral-800">
-                {JSON.stringify(currentLogicJson(), null, 2)}
-              </pre>
-            </div>
-
-            <div className="flex justify-end pt-2">
-              <button
+            <div className="flex items-center justify-end gap-2">
+              <Button
                 type="button"
-                onClick={handleSaveLogicTree}
-                className="px-5 py-2.5 bg-[#0A0A0A] hover:bg-neutral-800 text-white text-xs font-semibold rounded-full shadow-xs transition-all flex items-center gap-1.5"
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setDraftLogic(question.logicJson);
+                  setIsEditingLogic(false);
+                }}
               >
-                <Save size={13} />
-                <span>Save Logic Tree</span>
-              </button>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={handleSaveLogicTree}
+                disabled={isSavingLogic}
+              >
+                {isSavingLogic && <Loader2 size={13} className="animate-spin" />}
+                <span>{isSavingLogic ? 'Saving...' : 'Save rule'}</span>
+              </Button>
             </div>
           </div>
         )}
+
+        {/* Collapsible View as diagram */}
+        <div className="pt-2 border-t border-[#E4E4E7]">
+          <button
+            type="button"
+            aria-expanded={showDiagram}
+            onClick={() => setShowDiagram((v) => !v)}
+            className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#52525B] hover:text-[#18181B] cursor-pointer"
+          >
+            {showDiagram ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            <span>View as diagram</span>
+          </button>
+
+          {showDiagram && (
+            <div className="mt-3">
+              <LogicDiagram
+                questions={allQuestions}
+                selectedQuestionId={question.id}
+              />
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

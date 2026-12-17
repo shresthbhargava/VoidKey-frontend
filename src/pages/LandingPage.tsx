@@ -1,359 +1,202 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Link } from 'react-router-dom';
+import { ArrowRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import {
-  ArrowRight,
-  GitBranch,
-  Cpu,
-  ShieldCheck,
-  Search,
-  Lock,
-  Code,
-  CheckCircle2,
-  Sparkles,
-} from 'lucide-react';
+import { useInView } from '../hooks/useInView';
+import { Reveal } from '../components/landing/Reveal';
+import { LiveInbox } from '../components/landing/LiveInbox';
+import { RulesDemo } from '../components/landing/RulesDemo';
+import { SearchDemo } from '../components/landing/SearchDemo';
+import { ComparePlayground } from '../components/landing/ComparePlayground';
+
+const STEPS = [
+  {
+    n: '01',
+    title: 'Build the form',
+    text: 'Add questions and show-if rules, so follow-ups appear only for the people they apply to.',
+  },
+  {
+    n: '02',
+    title: 'Share one link',
+    text: 'Anyone can answer from a phone or laptop. No account needed to fill it in.',
+  },
+  {
+    n: '03',
+    title: 'Review what got flagged',
+    text: 'Near-duplicate and junk answers wait side by side for a yes or no. Your choices tune the checker.',
+  },
+];
+
+const StepsRow: React.FC = () => {
+  const { ref, inView } = useInView<HTMLOListElement>();
+  return (
+    <ol ref={ref} className={`relative grid grid-cols-1 md:grid-cols-3 gap-10 md:gap-8 ${inView ? 'is-visible' : ''}`}>
+      <span
+        aria-hidden="true"
+        className="draw-line hidden md:block absolute left-0 right-0 top-[27px] h-px bg-[#CFD8E3]"
+      />
+      {STEPS.map((s, i) => (
+        <Reveal as="li" key={s.n} delay={i * 140} className="relative">
+          <span className="relative inline-block bg-canvas pr-4 font-display text-[44px] leading-none text-[#CC4A33]">
+            {s.n}
+          </span>
+          <h3 className="mt-4 text-[17px] font-semibold text-[#101B2A]">{s.title}</h3>
+          <p className="mt-1.5 text-[14px] text-[#52525B] leading-relaxed max-w-[34ch]">{s.text}</p>
+        </Reveal>
+      ))}
+    </ol>
+  );
+};
+
+const Feature: React.FC<{
+  kicker: string;
+  title: React.ReactNode;
+  text: string;
+  demo: React.ReactNode;
+  flip?: boolean;
+}> = ({ kicker, title, text, demo, flip }) => (
+  <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+    <Reveal className={`lg:col-span-5 space-y-3 ${flip ? 'lg:order-2' : ''}`}>
+      <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-[#CC4A33]">{kicker}</p>
+      <h2 className="font-display text-[30px] sm:text-[34px] leading-[1.1] text-[#101B2A]">{title}</h2>
+      <p className="text-[15px] text-[#52525B] leading-relaxed">{text}</p>
+    </Reveal>
+    <Reveal delay={120} className={`lg:col-span-7 ${flip ? 'lg:order-1' : ''}`}>
+      {demo}
+    </Reveal>
+  </div>
+);
 
 export const LandingPage: React.FC = () => {
   const { isAuthenticated } = useAuth();
-
-  // Interactive Live Form Sandbox state (Fillout-inspired hero sandbox)
-  const [reportType, setReportType] = useState<'whistleblower' | 'security' | 'general'>('whistleblower');
-  const [anonymityEnabled, setAnonymityEnabled] = useState(true);
-  const [showAstJson, setShowAstJson] = useState(false);
+  const startHref = isAuthenticated ? '/dashboard' : '/auth?mode=signup';
 
   return (
-    <div className="w-full text-[#0A0A0A] bg-[#FAFAFA]">
-      {/* 1. HERO SECTION WITH IMMERSIVE AI CHROMATIC BACKGROUND */}
-      <section className="relative overflow-hidden pt-20 pb-20 lg:pt-28 lg:pb-28 px-6 bg-[#0A0A0A] text-white">
-        {/* Colorful AI Generated Background Image */}
-        <div className="absolute inset-0 z-0 pointer-events-none">
-          <img
-            src="/colorful-bg.jpg"
-            alt="VoidKey Chromatic Intelligence Background"
-            className="w-full h-full object-cover opacity-60 scale-105"
-          />
-          {/* Subtle vignette/fade at bottom into the content */}
-          <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-transparent to-[#0A0A0A]" />
-        </div>
-
-        <div className="relative z-10 max-w-4xl mx-auto text-center space-y-7">
-          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/20 shadow-lg text-xs font-medium text-white">
-            <Sparkles size={13} className="text-white" />
-            <span>Forms that check their own answers</span>
-          </div>
-
-          <h1 className="text-5xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight text-white leading-[1.06] drop-shadow-sm">
-            Forms with real conditional logic.
-            <br />
-            <span className="text-neutral-300 font-normal">Built to protect sensitive submissions.</span>
-          </h1>
-
-          <p className="text-lg sm:text-xl text-neutral-300 max-w-2xl mx-auto leading-relaxed font-normal drop-shadow-xs">
-            Build dynamic branching questionnaires with in-memory duplicate detection, spam classification,
-            and genuine anonymous reporting for sensitive disclosures.
-          </p>
-
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-            <Link
-              to={isAuthenticated ? '/dashboard' : '/auth?mode=signup'}
-              className="inline-flex items-center gap-2 px-8 py-4 bg-white hover:bg-neutral-100 text-neutral-950 text-sm font-semibold rounded-full shadow-xl transition-all"
+    <div className="w-full text-[#18181B]">
+      {/* HERO */}
+      <section className="bg-ink overflow-hidden">
+        <div className="max-w-6xl mx-auto px-6 pt-14 pb-16 lg:pt-20 lg:pb-24 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
+          <div className="lg:col-span-5 space-y-6">
+            <p className="enter-up inline-flex items-center gap-2 text-[13px] font-medium text-[#F5A391]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#FCE588]" aria-hidden="true" />
+              For anyone who collects reports through a form
+            </p>
+            <h1
+              className="enter-up font-display text-[42px] sm:text-[56px] leading-[1.02] !text-white"
+              style={{ animationDelay: '80ms' }}
             >
-              <span>{isAuthenticated ? 'Go to my forms' : 'Get started free'}</span>
-              <ArrowRight size={16} />
-            </Link>
-            <a
-              href="#features"
-              className="inline-flex items-center gap-2 px-8 py-4 bg-black/40 hover:bg-black/60 text-white border border-white/30 text-sm font-medium rounded-full backdrop-blur-md shadow-lg transition-all"
-            >
-              Explore features
-            </a>
-          </div>
+              Forms that catch{' '}
+              <span className="marker-sweep rounded-[4px] px-1.5 -mx-0.5">
+                duplicate
+              </span>{' '}
+              reports before you do.
+            </h1>
+            <p className="enter-up text-[16px] text-[#C3CEDD] leading-relaxed max-w-[46ch]" style={{ animationDelay: '160ms' }}>
+              Build a form with show-if rules, share one link, and VoidKey flags repeated and junk answers as they come
+              in. It runs on your own server, with no outside AI service.
+            </p>
 
-          {/* 2. SHORT TRUST & CREDIBILITY LINE */}
-          <div className="pt-8 border-t border-white/20 max-w-lg mx-auto">
-            <p className="text-xs text-neutral-300 font-medium tracking-wide">
-              Built for teams who need forms that actually protect the people filling them out.
+            <div className="enter-up flex flex-wrap items-center gap-3 pt-1" style={{ animationDelay: '240ms' }}>
+              <Link
+                to={startHref}
+                className="group inline-flex items-center gap-2 h-11 px-5 rounded-[8px] bg-[#FCE588] hover:bg-[#F8D95C] text-[#101B2A] text-[14px] font-semibold transition-colors"
+              >
+                {isAuthenticated ? 'Go to My forms' : 'Get started'}
+                <ArrowRight size={16} className="transition-transform group-hover:translate-x-0.5" />
+              </Link>
+              <a
+                href="#try-it"
+                className="inline-flex items-center h-11 px-4 rounded-[8px] text-[14px] font-medium text-white border border-white/20 hover:bg-white/10 transition-colors"
+              >
+                Try the checker
+              </a>
+            </div>
+
+            <p className="enter-up text-[12.5px] text-[#8E9DB4]" style={{ animationDelay: '320ms' }}>
+              Show-if rules · Full-text search · Duplicate &amp; spam review
             </p>
           </div>
-        </div>
 
-        {/* INTERACTIVE LIVE PREVIEW CARD (Floating on the Chromatic Canvas) */}
-        <div className="relative z-10 max-w-3xl mx-auto mt-14">
-          <div className="bg-white text-neutral-900 rounded-3xl border border-white/30 shadow-2xl p-6 sm:p-10 space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-neutral-100 pb-4">
-              <div className="flex items-center gap-2">
-                <div className="w-2.5 h-2.5 rounded-full bg-neutral-900" />
-                <span className="text-xs font-bold uppercase tracking-wider text-neutral-900">
-                  Live Runtime Sandbox
-                </span>
-              </div>
-              <div className="flex items-center gap-2 text-[11px] text-neutral-500 font-mono">
-                <span className="w-1.5 h-1.5 rounded-full bg-neutral-900 animate-pulse" />
-                <span>AST Resolution: Active (0.1ms)</span>
-              </div>
-            </div>
-
-            {/* Simulated Live Question 1 */}
-            <div className="space-y-2.5">
-              <label className="block text-sm font-semibold text-neutral-900">
-                1. Select disclosure category:
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setReportType('whistleblower')}
-                  className={`px-4 py-2.5 rounded-full text-xs font-medium transition-all text-center border ${
-                    reportType === 'whistleblower'
-                      ? 'bg-[#0A0A0A] text-white border-[#0A0A0A] shadow-xs'
-                      : 'bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100'
-                  }`}
-                >
-                  Whistleblower Report
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setReportType('security')}
-                  className={`px-4 py-2.5 rounded-full text-xs font-medium transition-all text-center border ${
-                    reportType === 'security'
-                      ? 'bg-[#0A0A0A] text-white border-[#0A0A0A] shadow-xs'
-                      : 'bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100'
-                  }`}
-                >
-                  Security Incident
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setReportType('general')}
-                  className={`px-4 py-2.5 rounded-full text-xs font-medium transition-all text-center border ${
-                    reportType === 'general'
-                      ? 'bg-[#0A0A0A] text-white border-[#0A0A0A] shadow-xs'
-                      : 'bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100'
-                  }`}
-                >
-                  General Inquiry
-                </button>
-              </div>
-            </div>
-
-            {/* Branching Question 2 (Dynamic AST conditional) */}
-            {reportType !== 'general' && (
-              <div className="p-5 bg-neutral-50/90 rounded-2xl border border-neutral-200 space-y-3 transition-all">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-neutral-900">
-                    2. Enforce k-Anonymity & Metadata Stripping?
-                  </span>
-                  <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-white border border-neutral-200 text-neutral-700">
-                    Triggered by Rule #{reportType === 'whistleblower' ? '101' : '102'}
-                  </span>
-                </div>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setAnonymityEnabled(true)}
-                    className={`px-4 py-1.5 rounded-full text-xs font-medium border transition-all ${
-                      anonymityEnabled
-                        ? 'bg-[#0A0A0A] text-white border-[#0A0A0A]'
-                        : 'bg-white text-neutral-700 border-neutral-200'
-                    }`}
-                  >
-                    Yes (Discard IP & Fingerprint)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAnonymityEnabled(false)}
-                    className={`px-4 py-1.5 rounded-full text-xs font-medium border transition-all ${
-                      !anonymityEnabled
-                        ? 'bg-[#0A0A0A] text-white border-[#0A0A0A]'
-                        : 'bg-white text-neutral-700 border-neutral-200'
-                    }`}
-                  >
-                    No (Standard)
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Anonymity Protocol active feedback */}
-            {reportType !== 'general' && anonymityEnabled && (
-              <div className="p-4 bg-white rounded-2xl border border-neutral-200 flex items-start gap-3 text-xs text-neutral-600">
-                <ShieldCheck size={18} className="text-neutral-950 shrink-0 mt-0.5" />
-                <div className="space-y-0.5">
-                  <div className="font-semibold text-neutral-900">k-Anonymity Protocol Active</div>
-                  <div>Client IP, User-Agent headers, and precise temporal markers will be stripped before writing to database.</div>
-                </div>
-              </div>
-            )}
-
-            {/* Toggle AST JSON Inspector */}
-            <div className="pt-2 border-t border-neutral-100 flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => setShowAstJson(!showAstJson)}
-                className="text-xs font-medium text-neutral-600 hover:text-neutral-950 flex items-center gap-1.5"
-              >
-                <Code size={13} />
-                <span>{showAstJson ? 'Hide Logic Tree JSON' : 'Inspect Evaluated AST JSON'}</span>
-              </button>
-              <span className="text-[11px] text-neutral-400 font-mono">Deterministic Java Runtime</span>
-            </div>
-
-            {showAstJson && (
-              <pre className="p-4 bg-neutral-950 text-neutral-100 rounded-2xl font-mono text-[11px] overflow-x-auto border border-neutral-800">
-                {JSON.stringify(
-                  {
-                    type: 'GROUP',
-                    combinator: 'ALL',
-                    children: [
-                      {
-                        type: 'RULE',
-                        questionId: 1,
-                        operator: 'NOT_EQUALS',
-                        expectedValue: 'general',
-                      },
-                      {
-                        type: 'RULE',
-                        questionId: 2,
-                        operator: 'IS_TRUE',
-                        expectedValue: String(anonymityEnabled),
-                      },
-                    ],
-                  },
-                  null,
-                  2
-                )}
-              </pre>
-            )}
+          <div className="lg:col-span-7 enter-up" style={{ animationDelay: '200ms' }}>
+            <LiveInbox />
+            <p className="mt-3 text-[12px] text-[#8E9DB4]">
+              A replay of the review screen: the near-duplicate is matched word by word as it arrives.
+            </p>
           </div>
         </div>
       </section>
 
-      {/* 3. FEATURES SECTION — 4 Clear Pillars (Grid & High-Impact Cards) */}
-      <section id="features" className="py-24 px-6 max-w-6xl mx-auto space-y-12">
-        <div className="text-center space-y-2 max-w-2xl mx-auto">
-          <div className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
-            Core Architecture
-          </div>
-          <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-neutral-900">
-            Everything you need. Nothing you don't.
-          </h2>
-          <p className="text-sm text-neutral-500">
-            Engineered from first principles with zero external AI telemetry and zero data leakage.
-          </p>
+      {/* HOW IT WORKS */}
+      <section id="how-it-works" className="bg-canvas py-20 px-6 border-b border-[#E4E2DA]">
+        <div className="max-w-6xl mx-auto space-y-12">
+          <Reveal className="max-w-2xl space-y-2">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-[#CC4A33]">How it works</p>
+            <h2 className="font-display text-[34px] sm:text-[40px] leading-[1.08] text-[#101B2A]">
+              Three steps, and the repeats come to you.
+            </h2>
+          </Reveal>
+          <StepsRow />
         </div>
+      </section>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-          {/* Feature 1: Conditional Logic Builder */}
-          <div className="p-8 sm:p-10 bg-white rounded-3xl border border-neutral-200/80 shadow-xs space-y-5">
-            <div className="w-12 h-12 rounded-2xl bg-neutral-100 flex items-center justify-center text-neutral-950">
-              <GitBranch size={22} />
-            </div>
-            <div className="space-y-2">
-              <h3 className="text-xl font-bold text-neutral-900">
-                Recursive Conditional Logic Engine
-              </h3>
-              <p className="text-sm text-neutral-600 leading-relaxed font-normal">
-                Construct branching questions using a true Abstract Syntax Tree (AST). Combine rules with
-                <strong className="text-neutral-900 font-semibold"> ALL (conjunction)</strong> and
-                <strong className="text-neutral-900 font-semibold"> ANY (disjunction)</strong> combinator groups. Questions show or hide instantaneously in real-time without brittle flat rules breaking when questions are reordered.
-              </p>
-            </div>
-            <div className="pt-2 flex items-center gap-4 text-xs font-mono text-neutral-400 border-t border-neutral-100">
-              <span>• Linear O(N) evaluation</span>
-              <span>• Type-checked predicates</span>
-            </div>
-          </div>
-
-          {/* Feature 2: In-Memory AI Agent */}
-          <div className="p-8 sm:p-10 bg-white rounded-3xl border border-neutral-200/80 shadow-xs space-y-5">
-            <div className="w-12 h-12 rounded-2xl bg-neutral-100 flex items-center justify-center text-neutral-950">
-              <Cpu size={22} />
-            </div>
-            <div className="space-y-2">
-              <h3 className="text-xl font-bold text-neutral-900">
-                Duplicate and spam checker
-              </h3>
-              <p className="text-sm text-neutral-600 leading-relaxed font-normal">
-                Spots answers that repeat another one, even when worded a little differently, and flags junk
-                or spam. Confirm or dismiss each flag and it learns what you care about. Runs on your own server,
-                with no outside AI service and no per-use fees.
-              </p>
-            </div>
-            <div className="pt-2 flex items-center gap-4 text-xs font-mono text-neutral-400 border-t border-neutral-100">
-              <span>• TF-IDF & Cosine deduplication</span>
-              <span>• In-process Naive Bayes</span>
-            </div>
-          </div>
-
-          {/* Feature 3: Anonymous Reporting Mode */}
-          <div className="p-8 sm:p-10 bg-white rounded-3xl border border-neutral-200/80 shadow-xs space-y-5 md:col-span-2">
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-neutral-950 flex items-center justify-center text-white shrink-0">
-                <ShieldCheck size={22} />
-              </div>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-neutral-100 text-xs font-semibold text-neutral-800 self-start">
-                <Lock size={12} />
-                <span>Standout Security Guarantee</span>
-              </span>
-            </div>
-
-            <div className="space-y-3 max-w-3xl">
-              <h3 className="text-2xl font-bold text-neutral-900">
-                Genuine Anonymous Reporting with k-Anonymity
-              </h3>
-              <p className="text-sm text-neutral-600 leading-relaxed font-normal">
-                Designed specifically for sensitive use cases: workplace misconduct reports, whistleblower disclosures,
-                civic grievance portals, and NGO human rights fieldwork. When anonymous mode is active, VoidKey strips
-                all IP headers, client fingerprints, and precise timestamp clustering before persisting answers.
-              </p>
-              <p className="text-sm text-neutral-600 leading-relaxed font-normal">
-                Responses are stored in discrete answer documents separated from respondent identifiers, preventing
-                re-identification through side-channel telemetry or database correlation attacks.
-              </p>
-            </div>
-
-            <div className="pt-4 grid grid-cols-1 sm:grid-cols-3 gap-4 border-t border-neutral-100 text-xs text-neutral-700">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 size={15} className="text-neutral-900" />
-                <span>Header & IP Discard</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 size={15} className="text-neutral-900" />
-                <span>Temporal Clustering Defense</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 size={15} className="text-neutral-900" />
-                <span>Isolated Answer Schema</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Feature 4: Full-Text Response Search */}
-          <div className="p-8 sm:p-10 bg-white rounded-3xl border border-neutral-200/80 shadow-xs space-y-5 md:col-span-2">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-neutral-100 flex items-center justify-center text-neutral-950 shrink-0">
-                <Search size={22} />
-              </div>
-              <span className="text-xs font-mono text-neutral-400">
-                GET /api/forms/:id/responses/search?q=
-              </span>
-            </div>
-
-            <div className="space-y-2 max-w-3xl">
-              <h3 className="text-xl font-bold text-neutral-900">
-                Full-Text Search Across Unstructured Answers
-              </h3>
-              <p className="text-sm text-neutral-600 leading-relaxed font-normal">
-                Instantly search keywords, recurring phrases, and specific terms across submitted freeform text answers.
-                No need to export CSVs or load data into spreadsheets just to find relevant answers or cross-reference reports.
-              </p>
-            </div>
-
-            <div className="pt-2 flex items-center gap-4 text-xs font-mono text-neutral-400 border-t border-neutral-100">
-              <span>• Real-time query execution</span>
-              <span>• Direct question label mapping</span>
-            </div>
-          </div>
+      {/* FEATURES WITH LIVE DEMOS */}
+      <section className="bg-white py-20 sm:py-24 px-6">
+        <div className="max-w-6xl mx-auto space-y-24">
+          <Feature
+            kicker="Show-if rules"
+            title="Ask each person only what applies to them."
+            text="Follow-up questions appear the moment an earlier answer matches a rule, and stay hidden otherwise. Drag the age below and watch question 2."
+            demo={<RulesDemo />}
+          />
+          <Feature
+            flip
+            kicker="Search"
+            title="Find any answer in seconds."
+            text="Search across every written answer from the Responses tab, then open the full submission beside the list. Type anything below."
+            demo={<SearchDemo />}
+          />
         </div>
+      </section>
+
+      {/* THE CHECKER, HANDS ON */}
+      <section id="try-it" className="bg-canvas py-20 sm:py-24 px-6 border-y border-[#E4E2DA] scroll-mt-14">
+        <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+          <Reveal className="lg:col-span-4 space-y-3 lg:sticky lg:top-24">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-[#CC4A33]">Duplicates &amp; spam</p>
+            <h2 className="font-display text-[34px] sm:text-[40px] leading-[1.06] text-[#101B2A]">
+              Put two answers <span className="marker">side by side</span>.
+            </h2>
+            <p className="text-[15px] text-[#52525B] leading-relaxed">
+              The checker compares the wording of every pair of written answers. Above 80% alike, it asks you to take a
+              look. Short answers like an age or a yes/no are skipped, since those repeat naturally.
+            </p>
+            <p className="text-[15px] text-[#52525B] leading-relaxed">Edit either answer and the score follows.</p>
+          </Reveal>
+          <Reveal delay={120} className="lg:col-span-8">
+            <ComparePlayground />
+          </Reveal>
+        </div>
+      </section>
+
+      {/* CLOSING CALL TO ACTION */}
+      <section className="bg-ink">
+        <Reveal className="max-w-6xl mx-auto px-6 py-20 flex flex-col md:flex-row md:items-center justify-between gap-8">
+          <div className="space-y-3 max-w-xl">
+            <h2 className="font-display text-[36px] sm:text-[44px] leading-[1.05] !text-white">
+              Try it on your <span className="marker">next form</span>.
+            </h2>
+            <p className="text-[15px] text-[#AFBDD0]">
+              Build a form, share the link, and let VoidKey point out the answers worth a second look.
+            </p>
+          </div>
+          <Link
+            to={startHref}
+            className="group inline-flex items-center gap-2 justify-center h-12 px-6 rounded-[8px] bg-[#FCE588] hover:bg-[#F8D95C] text-[#101B2A] text-[15px] font-semibold transition-colors shrink-0"
+          >
+            {isAuthenticated ? 'Go to My forms' : 'Create a free account'}
+            <ArrowRight size={17} className="transition-transform group-hover:translate-x-0.5" />
+          </Link>
+        </Reveal>
       </section>
     </div>
   );

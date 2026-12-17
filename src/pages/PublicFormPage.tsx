@@ -1,44 +1,42 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api } from '../api/client';
-import type { FormDetail, LogicNode, LogicRule } from '../api/client';
-import { VoidKeyMark } from '../components/VoidKeyLogo';
-import { CheckCircle2, AlertCircle, ArrowRight, Loader2 } from 'lucide-react';
+import type { FormDetail, LogicNode, Question } from '../api/client';
+import { ruleMatches } from '../api/labels';
+import { VoidKeyLogo } from '../components/VoidKeyLogo';
+import { Button } from '../components/ui/Button';
+import { CheckCircle2, AlertCircle, Loader2, Lock } from 'lucide-react';
 
-function evaluateRule(rule: LogicRule, answers: Record<number, string>): boolean {
-  const rawVal = answers[rule.questionId] ?? '';
-  const expected = rule.expectedValue ?? '';
-  switch (rule.operator) {
-    case 'EQUALS':
-      return rawVal.trim().toLowerCase() === expected.trim().toLowerCase();
-    case 'NOT_EQUALS':
-      return rawVal.trim().toLowerCase() !== expected.trim().toLowerCase();
-    case 'CONTAINS':
-      return rawVal.toLowerCase().includes(expected.toLowerCase());
-    case 'IS_TRUE':
-      return rawVal.toLowerCase() === 'true' || rawVal.toLowerCase() === 'yes' || rawVal === '1';
-    case 'IS_FALSE':
-      return rawVal.toLowerCase() === 'false' || rawVal.toLowerCase() === 'no' || rawVal === '0';
-    default:
-      return true;
+/** Same semantics as the backend's LogicEvaluator: an empty group never matches. */
+function nodeMatches(node: LogicNode, answers: Record<number, string>): boolean {
+  if (node.type === 'RULE') {
+    return ruleMatches(node.operator, answers[node.questionId], node.expectedValue ?? '');
   }
+  if (!node.children || node.children.length === 0) return false;
+  return node.combinator === 'ALL'
+    ? node.children.every((child) => nodeMatches(child, answers))
+    : node.children.some((child) => nodeMatches(child, answers));
 }
 
-function evaluateNode(node: LogicNode | null, answers: Record<number, string>): boolean {
-  if (!node) return true;
-  if (node.type === 'RULE') {
-    return evaluateRule(node, answers);
-  }
-  if (node.type === 'GROUP') {
-    if (!node.children || node.children.length === 0) return true;
-    if (node.combinator === 'ALL') {
-      return node.children.every((child) => evaluateNode(child, answers));
-    } else {
-      return node.children.some((child) => evaluateNode(child, answers));
+/**
+ * Walks questions in order, like the backend does on submit: an answer to a hidden question
+ * counts as not given, so it cannot make a later question appear.
+ */
+function visibleQuestionIds(questions: Question[], answers: Record<number, string>): Set<number> {
+  const effective: Record<number, string> = {};
+  const visible = new Set<number>();
+  for (const q of questions) {
+    const shown = !q.logicJson || nodeMatches(q.logicJson, effective);
+    if (shown) {
+      visible.add(q.id);
+      if (answers[q.id] !== undefined) effective[q.id] = answers[q.id];
     }
   }
-  return true;
+  return visible;
 }
+
+const FIELD =
+  'w-full bg-white border rounded-[8px] text-[15px] text-[#18181B] placeholder-[#89919E] px-3.5 transition-colors focus:border-[#CC4A33]';
 
 export const PublicFormPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -46,9 +44,9 @@ export const PublicFormPage: React.FC = () => {
 
   const [form, setForm] = useState<FormDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
-  // Form answer state: questionId -> value
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -58,24 +56,26 @@ export const PublicFormPage: React.FC = () => {
     async function loadPublicForm() {
       try {
         setLoading(true);
-        const data = await api.getPublicForm(formId);
-        setForm(data);
+        setForm(await api.getPublicForm(formId));
       } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Unable to load public form.');
+        setLoadError(err instanceof Error ? err.message : 'Unable to load form.');
       } finally {
         setLoading(false);
       }
     }
-    if (formId) {
-      loadPublicForm();
-    }
+    if (formId) loadPublicForm();
   }, [formId]);
 
+  const questions = useMemo(
+    () => [...(form?.questions ?? [])].sort((a, b) => a.orderIndex - b.orderIndex),
+    [form],
+  );
+  const visible = useMemo(() => visibleQuestionIds(questions, answers), [questions, answers]);
+  const shownQuestions = questions.filter((q) => visible.has(q.id));
+  const answeredCount = shownQuestions.filter((q) => (answers[q.id] ?? '').trim() !== '').length;
+
   const handleAnswerChange = (qId: number, value: string) => {
-    setAnswers((prev) => ({
-      ...prev,
-      [qId]: value,
-    }));
+    setAnswers((prev) => ({ ...prev, [qId]: value }));
     if (validationErrors[qId]) {
       setValidationErrors((prev) => {
         const next = { ...prev };
@@ -89,253 +89,200 @@ export const PublicFormPage: React.FC = () => {
     e.preventDefault();
     if (!form) return;
 
-    // Validate visible required questions
-    const visibleQuestions = form.questions.filter((q) => evaluateNode(q.logicJson, answers));
     const errors: Record<number, string> = {};
-
-    for (const q of visibleQuestions) {
-      if (q.required) {
-        const val = answers[q.id];
-        if (!val || val.trim() === '') {
-          errors[q.id] = 'This question requires an answer.';
-        }
+    for (const q of shownQuestions) {
+      if (q.required && (answers[q.id] ?? '').trim() === '') {
+        errors[q.id] = 'This question is required.';
       }
     }
-
     if (Object.keys(errors).length > 0) {
       setValidationErrors(errors);
+      document.getElementById(`question-${Object.keys(errors)[0]}`)?.focus();
       return;
     }
 
+    // Send only answers to questions the person could actually see.
+    const payload: Record<number, string> = {};
+    for (const q of shownQuestions) {
+      const value = (answers[q.id] ?? '').trim();
+      if (value !== '') payload[q.id] = value;
+    }
+
     setSubmitting(true);
+    setSubmitError(null);
     try {
-      await api.submitForm(formId, answers);
+      await api.submitForm(formId, payload);
       setSubmitted(true);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Submission failed. Please try again.');
+      setSubmitError(err instanceof Error ? err.message : 'Submission failed. Please try again.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-[#F8F8F9] flex flex-col items-center justify-center p-6 text-center text-xs text-neutral-500 space-y-3">
-        <Loader2 size={24} className="animate-spin text-neutral-900" />
-        <div>Connecting to form runtime...</div>
-      </div>
-    );
-  }
-
-  if (error || !form) {
-    return (
-      <div className="min-h-screen bg-[#F8F8F9] flex items-center justify-center p-6">
-        <div className="max-w-md w-full p-8 bg-white rounded-3xl border border-neutral-200 text-center space-y-4 shadow-sm">
-          <AlertCircle size={32} className="text-neutral-400 mx-auto" />
-          <h2 className="text-xl font-bold text-neutral-900">Form Unavailable</h2>
-          <p className="text-xs text-neutral-500">
-            {error || 'This form does not exist or has not been published.'}
-          </p>
-          <Link
-            to="/"
-            className="inline-block pt-2 text-xs text-neutral-950 font-semibold underline"
-          >
-            ← Return to VoidKey Home
+  const shell = (children: React.ReactNode) => (
+    <div className="min-h-screen bg-canvas text-[#18181B]">
+      <div className="bg-ink h-52 sm:h-60">
+        <div className="max-w-[680px] mx-auto px-5 pt-6">
+          <Link to="/" className="inline-block opacity-90 hover:opacity-100 transition-opacity">
+            <VoidKeyLogo size={18} variant="full" color="light" />
           </Link>
         </div>
       </div>
-    );
-  }
-
-  // Submitted Success Confirmation
-  if (submitted) {
-    return (
-      <div className="min-h-screen bg-[#F8F8F9] flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white rounded-3xl border border-neutral-200/80 p-10 text-center space-y-6 shadow-sm">
-          <div className="w-12 h-12 bg-neutral-100 rounded-full mx-auto flex items-center justify-center text-neutral-900">
-            <CheckCircle2 size={24} />
-          </div>
-
-          <div className="space-y-2">
-            <h1 className="text-2xl font-bold tracking-tight text-neutral-900">
-              Response Submitted
-            </h1>
-            <p className="text-sm text-neutral-500 leading-relaxed font-normal">
-              Thank you for filling out this questionnaire. Your response has been securely recorded.
-            </p>
-          </div>
-
-          <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
-            <button
-              onClick={() => {
-                setAnswers({});
-                setSubmitted(false);
-              }}
-              className="px-5 py-2.5 rounded-full border border-neutral-200 text-xs font-medium text-neutral-800 hover:bg-neutral-50 transition-all"
-            >
-              Submit Another Response
-            </button>
-            <Link
-              to="/"
-              className="px-5 py-2.5 bg-[#0A0A0A] hover:bg-neutral-800 text-white text-xs font-semibold rounded-full shadow-xs transition-all"
-            >
-              Build with VoidKey
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="min-h-screen bg-[#F8F8F9] text-neutral-900 py-16 px-6">
-      <div className="max-w-xl mx-auto space-y-8">
-        {/* Top Minimal Brand Mark */}
-        <div className="flex items-center justify-between pb-2">
-          <Link to="/" className="inline-flex items-center gap-2.5 hover:opacity-80 transition-opacity">
-            <VoidKeyMark size={24} color="#0A0A0A" />
-            <span className="font-bold text-sm text-neutral-900">VoidKey</span>
-          </Link>
-          <span className="text-[11px] text-neutral-400 font-medium">
-            Verified Form Runtime
-          </span>
-        </div>
-
-        {/* Form Title & Description Card */}
-        <div className="bg-white rounded-3xl border border-neutral-200/80 shadow-xs p-8 space-y-2">
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-neutral-900">
-            {form.title}
-          </h1>
-          {form.description && (
-            <p className="text-sm text-neutral-500 leading-relaxed pt-1">
-              {form.description}
-            </p>
-          )}
-        </div>
-
-        {/* Dynamic Questions Form */}
-        <form onSubmit={handleSubmit} className="space-y-6">
-          {form.questions.map((q, idx) => {
-            const isVisible = evaluateNode(q.logicJson, answers);
-            if (!isVisible) return null;
-
-            const val = answers[q.id] || '';
-            const errorMsg = validationErrors[q.id];
-
-            return (
-              <div
-                key={q.id}
-                className="bg-white rounded-3xl border border-neutral-200/80 shadow-xs p-8 space-y-4 transition-all"
-              >
-                <div className="flex items-start justify-between gap-4">
-                  <label className="block text-sm font-semibold text-neutral-900 leading-snug">
-                    <span className="text-xs text-neutral-400 font-bold mr-2">{idx + 1}.</span>
-                    {q.label}
-                    {q.required && <span className="text-neutral-900 ml-1 font-bold">*</span>}
-                  </label>
-                </div>
-
-                {/* Input Fields by Type */}
-                {q.type === 'TEXT' && (
-                  <input
-                    type="text"
-                    value={val}
-                    onChange={(e) => handleAnswerChange(q.id, e.target.value)}
-                    placeholder="Type your answer..."
-                    className="w-full px-5 py-3.5 bg-neutral-50 border border-neutral-200 rounded-full text-sm text-neutral-900 placeholder-neutral-400 focus:bg-white transition-all"
-                  />
-                )}
-
-                {q.type === 'NUMBER' && (
-                  <input
-                    type="number"
-                    value={val}
-                    onChange={(e) => handleAnswerChange(q.id, e.target.value)}
-                    placeholder="0"
-                    className="w-full px-5 py-3.5 bg-neutral-50 border border-neutral-200 rounded-full text-sm text-neutral-900 placeholder-neutral-400 focus:bg-white transition-all"
-                  />
-                )}
-
-                {q.type === 'BOOLEAN' && (
-                  <div className="flex items-center gap-3 pt-1">
-                    <label className={`flex items-center gap-2 px-5 py-2.5 rounded-full border cursor-pointer transition-all text-xs font-semibold ${
-                      val === 'Yes' || val === 'true'
-                        ? 'bg-neutral-900 text-white border-neutral-900 shadow-xs'
-                        : 'bg-neutral-50 border-neutral-200 text-neutral-700 hover:bg-neutral-100'
-                    }`}>
-                      <input
-                        type="radio"
-                        name={`q_${q.id}`}
-                        checked={val === 'Yes' || val === 'true'}
-                        onChange={() => handleAnswerChange(q.id, 'Yes')}
-                        className="hidden"
-                      />
-                      <span>Yes</span>
-                    </label>
-
-                    <label className={`flex items-center gap-2 px-5 py-2.5 rounded-full border cursor-pointer transition-all text-xs font-semibold ${
-                      val === 'No' || val === 'false'
-                        ? 'bg-neutral-900 text-white border-neutral-900 shadow-xs'
-                        : 'bg-neutral-50 border-neutral-200 text-neutral-700 hover:bg-neutral-100'
-                    }`}>
-                      <input
-                        type="radio"
-                        name={`q_${q.id}`}
-                        checked={val === 'No' || val === 'false'}
-                        onChange={() => handleAnswerChange(q.id, 'No')}
-                        className="hidden"
-                      />
-                      <span>No</span>
-                    </label>
-                  </div>
-                )}
-
-                {(q.type === 'CHOICE' || q.type === 'MULTIPLE_CHOICE') && (
-                  <input
-                    type="text"
-                    value={val}
-                    onChange={(e) => handleAnswerChange(q.id, e.target.value)}
-                    placeholder="Select or enter your option..."
-                    className="w-full px-5 py-3.5 bg-neutral-50 border border-neutral-200 rounded-full text-sm text-neutral-900 placeholder-neutral-400 focus:bg-white transition-all"
-                  />
-                )}
-
-                {errorMsg && (
-                  <div className="text-xs text-neutral-800 flex items-center gap-1.5 pt-1 font-medium">
-                    <AlertCircle size={13} className="shrink-0" />
-                    <span>{errorMsg}</span>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-
-          <div className="pt-2">
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full py-4 px-8 bg-[#0A0A0A] hover:bg-neutral-800 text-white text-sm font-semibold rounded-full shadow-sm transition-all disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {submitting ? (
-                <>
-                  <Loader2 size={16} className="animate-spin" />
-                  <span>Submitting...</span>
-                </>
-              ) : (
-                <>
-                  <span>Submit Form</span>
-                  <ArrowRight size={16} />
-                </>
-              )}
-            </button>
-          </div>
-        </form>
-
-        <div className="text-center text-xs text-neutral-400 pt-4">
-          Powered by VoidKey · Zero External AI Telemetry
-        </div>
-      </div>
+      <main className="max-w-[680px] mx-auto px-5 -mt-32 sm:-mt-40 pb-16">{children}</main>
     </div>
+  );
+
+  if (loading) {
+    return shell(
+      <div className="card p-10 flex flex-col items-center gap-3 text-[14px] text-[#52525B]">
+        <Loader2 size={20} className="animate-spin text-[#CC4A33]" />
+        <span>Loading form…</span>
+      </div>,
+    );
+  }
+
+  if (loadError || !form) {
+    return shell(
+      <div className="card p-10 text-center space-y-3">
+        <AlertCircle size={26} className="text-[#B42318] mx-auto" />
+        <h1 className="text-[20px] font-semibold">This form isn't available</h1>
+        <p className="text-[14px] text-[#52525B]">
+          {loadError || 'It may not exist, or it has not been published yet.'}
+        </p>
+      </div>,
+    );
+  }
+
+  if (submitted) {
+    return shell(
+      <div className="card p-10 text-center space-y-4">
+        <div className="w-12 h-12 rounded-full bg-[#F2F5F9] text-[#CC4A33] mx-auto flex items-center justify-center">
+          <CheckCircle2 size={24} />
+        </div>
+        <div className="space-y-1.5">
+          <h1 className="font-display text-[30px] leading-tight text-[#101B2A]">Thanks, your answer is in</h1>
+          <p className="text-[15px] text-[#52525B]">Your response to "{form.title}" has been recorded.</p>
+        </div>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            setAnswers({});
+            setSubmitted(false);
+          }}
+        >
+          Submit another response
+        </Button>
+      </div>,
+    );
+  }
+
+  return shell(
+    <form onSubmit={handleSubmit} noValidate className="space-y-4">
+      <header className="card overflow-hidden">
+        <div className="h-1.5 bg-[#CC4A33]" aria-hidden="true" />
+        <div className="p-7 sm:p-8 space-y-2.5">
+          <h1 className="font-display text-[34px] leading-[1.1] text-[#101B2A]">{form.title}</h1>
+          {form.description && (
+            <p className="text-[15px] text-[#4A5465] leading-relaxed">{form.description}</p>
+          )}
+          <div className="pt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-[#67707E]">
+            <span>
+              <span className="text-[#B42318]">*</span> Required
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Lock size={13} /> Your answers go only to the form's owner
+            </span>
+          </div>
+        </div>
+      </header>
+
+      {shownQuestions.map((q, index) => {
+        const val = answers[q.id] ?? '';
+        const errorMsg = validationErrors[q.id];
+        const inputId = `question-${q.id}`;
+        const border = errorMsg ? 'border-[#D92D20]' : 'border-[#D9D6CC]';
+
+        return (
+          <section
+            key={q.id}
+            className={`card p-6 sm:p-7 space-y-3 ${errorMsg ? 'ring-1 ring-[#D92D20]' : ''}`}
+          >
+            <label htmlFor={inputId} className="flex gap-3 text-[16px] font-medium leading-snug">
+              <span className="text-[#CC4A33] tabular-nums">{index + 1}.</span>
+              <span>
+                {q.label}
+                {q.required && <span className="text-[#B42318] ml-1">*</span>}
+              </span>
+            </label>
+
+            {q.type === 'PARAGRAPH' ? (
+              <textarea
+                id={inputId}
+                rows={4}
+                value={val}
+                onChange={(e) => handleAnswerChange(q.id, e.target.value)}
+                placeholder="Write your answer"
+                aria-invalid={!!errorMsg}
+                className={`${FIELD} ${border} py-2.5 resize-y leading-relaxed`}
+              />
+            ) : q.type === 'DATE' ? (
+              <input
+                id={inputId}
+                type="date"
+                value={val}
+                onChange={(e) => handleAnswerChange(q.id, e.target.value)}
+                aria-invalid={!!errorMsg}
+                className={`${FIELD} ${border} h-11 max-w-[240px]`}
+              />
+            ) : q.type === 'FILE_UPLOAD' ? (
+              <p className="text-[14px] text-[#67707E] bg-[#F5F4EF] border border-dashed border-[#D9D6CC] rounded-[8px] p-4">
+                File uploads aren't available on this form yet.
+              </p>
+            ) : (
+              <input
+                id={inputId}
+                type="text"
+                value={val}
+                onChange={(e) => handleAnswerChange(q.id, e.target.value)}
+                placeholder="Your answer"
+                aria-invalid={!!errorMsg}
+                className={`${FIELD} ${border} h-11`}
+              />
+            )}
+
+            {errorMsg && (
+              <p className="text-[13px] text-[#B42318] flex items-center gap-1.5">
+                <AlertCircle size={14} className="shrink-0" />
+                <span>{errorMsg}</span>
+              </p>
+            )}
+          </section>
+        );
+      })}
+
+      {submitError && (
+        <div className="card p-4 border-[#FECDCA] bg-[#FEF3F2] text-[14px] text-[#B42318] flex items-center gap-2">
+          <AlertCircle size={16} className="shrink-0" />
+          <span>{submitError}</span>
+        </div>
+      )}
+
+      <div className="flex items-center justify-between gap-4 pt-2">
+        <span className="text-[13px] text-[#67707E]">
+          {answeredCount} of {shownQuestions.length} answered
+        </span>
+        <Button type="submit" variant="primary" size="lg" disabled={submitting} className="min-w-[140px]">
+          {submitting && <Loader2 size={15} className="animate-spin" />}
+          <span>{submitting ? 'Sending…' : 'Submit'}</span>
+        </Button>
+      </div>
+
+      <p className="pt-6 text-center text-[12px] text-[#89919E]">
+        Made with <Link to="/" className="font-medium text-[#CC4A33] hover:underline">VoidKey</Link>.
+        Never share passwords in a form.
+      </p>
+    </form>,
   );
 };
 

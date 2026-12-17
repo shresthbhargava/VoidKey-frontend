@@ -1,95 +1,242 @@
 @import "tailwindcss";
 
 @theme {
-  --color-brand-bg: #FAFAFA;
-  --color-brand-surface: #FFFFFF;
-  --color-brand-border: #E5E5E7;
-  --color-brand-border-dark: #262626;
-  --color-brand-primary: #0A0A0A;
-  --color-brand-secondary: #525252;
-  --color-brand-muted: #737373;
-  --color-brand-subtle: #F2F2F4;
-  --color-brand-hover: #EAEAEB;
+  --color-background: #F5F3ED;
+  --color-foreground: #18181B;
+  --color-card: #FFFFFF;
+  --color-card-foreground: #18181B;
+  --color-muted: #F4F4F5;
+  --color-muted-foreground: #52525B;
+  --color-border: #E4E4E7;
+  --color-input: #E4E4E7;
+  --color-primary: #CC4A33;
+  --color-primary-hover: #B23D27;
+  --color-primary-foreground: #FFFFFF;
+  --color-ring: #CC4A33;
 
-  --font-sans: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
+  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 @layer base {
   :root {
-    --bg-base: #FAFAFA;
-    --bg-surface: #FFFFFF;
-    --border-color: #E5E5E7;
-    --text-primary: #0A0A0A;
-    --text-secondary: #525252;
-    --text-muted: #737373;
-    --primary: #0A0A0A;
+    --background: #F5F3ED;
+    --foreground: #18181B;
+    --card: #FFFFFF;
+    --card-foreground: #18181B;
+    --muted: #F4F4F5;
+    --muted-foreground: #52525B;
+    --border: #E4E4E7;
+    --accent: #CC4A33;
+    --accent-hover: #B23D27;
+  }
+
+  * {
+    border-color: var(--border);
   }
 
   body {
-    background-color: var(--bg-base);
-    color: var(--text-primary);
-    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
     margin: 0;
     padding: 0;
     overflow-x: hidden;
-    line-height: 1.6;
-    letter-spacing: -0.01em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   h1, h2, h3, h4, h5, h6 {
-    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
-    font-weight: 700;
-    letter-spacing: -0.03em;
-    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--foreground);
   }
 
-  code, pre, .font-mono {
-    font-family: 'JetBrains Mono', monospace;
+  code, pre, kbd, .font-mono {
+    font-family: var(--font-mono);
+  }
+
+  ::selection {
+    background: #FCE1DB;
+    color: #8A2A1C;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid #CC4A33;
+    outline-offset: 2px;
   }
 }
 
-.font-sans {
-  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+/*
+ * Surfaces and type. Solid surfaces only: a warm paper canvas for working areas and a deep
+ * navy "ink" for brand areas, finished with a fine print grain instead of patterns.
+ * Display headlines use Fraunces; the yellow highlighter from the duplicate-review screen is
+ * the one brand accent (.marker).
+ */
+@layer components {
+  .bg-canvas {
+    background-color: #F5F3ED;
+  }
+
+  .bg-ink,
+  .bg-ink-plain {
+    background-color: #0E1A2B;
+    color: #E7EDF5;
+    background-image:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .06 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"),
+      radial-gradient(70% 70% at 100% 0%, rgba(232, 96, 76, 0.20), transparent 62%),
+      radial-gradient(130% 90% at 0% 0%, rgba(255, 255, 255, 0.06), transparent 55%);
+  }
+
+  .bg-mint {
+    background-color: #E9EEF4;
+  }
+
+  .card {
+    background: #FFFFFF;
+    border: 1px solid #E6E2D8;
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(14, 26, 43, 0.04), 0 8px 24px -12px rgba(14, 26, 43, 0.12);
+  }
+
+  .font-display {
+    font-family: 'Fraunces', Georgia, 'Times New Roman', serif;
+    font-optical-sizing: auto;
+    font-weight: 500;
+    letter-spacing: -0.015em;
+  }
+
+  /* Highlighter stroke, the same yellow used to mark matching words in reviews. */
+  .marker {
+    background-image: linear-gradient(transparent 58%, #FCE588 58%, #FCE588 92%, transparent 92%);
+    padding: 0 0.08em;
+    margin: 0 -0.04em;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+
+  .bg-ink .marker,
+  .bg-ink-plain .marker {
+    background-image: linear-gradient(transparent 60%, rgba(252, 229, 136, 0.35) 60%, rgba(252, 229, 136, 0.35) 92%, transparent 92%);
+  }
+}
+/*
+ * Motion. Everything here is decorative: content is readable without it, and it is
+ * switched off for people who ask their system for reduced motion.
+ */
+@layer components {
+  /* Highlighter drawn left to right, like a real pen stroke. */
+  .marker-sweep {
+    color: #FFFFFF;
+    background-image: linear-gradient(#FCE588, #FCE588);
+    background-repeat: no-repeat;
+    background-size: 0% 100%;
+    animation: vk-sweep 900ms cubic-bezier(0.65, 0, 0.35, 1) 350ms forwards;
+  }
+
+  /* Matching words in the live demos light up the same way. */
+  .hl {
+    border-radius: 3px;
+    padding: 0 0.12em;
+    margin: 0 -0.04em;
+    background-image: linear-gradient(#FCE588, #FCE588);
+    background-repeat: no-repeat;
+    background-size: 0% 100%;
+    transition: background-size 520ms cubic-bezier(0.65, 0, 0.35, 1);
+  }
+  .hl.is-on {
+    background-size: 100% 100%;
+  }
+
+  /* Sections fade up as they scroll into view. */
+  .reveal {
+    opacity: 0;
+    transform: translateY(18px);
+    transition:
+      opacity 700ms cubic-bezier(0.22, 1, 0.36, 1),
+      transform 700ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .reveal.is-visible {
+    opacity: 1;
+    transform: none;
+  }
+
+  .enter-up {
+    animation: vk-enter-up 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .pop-in {
+    animation: vk-pop 380ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+
+  /* Smooth open/close for blocks of unknown height. */
+  .expand {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition: grid-template-rows 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 300ms ease;
+  }
+  .expand > * {
+    overflow: hidden;
+  }
+  .expand.is-open {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+
+  /* A line that draws itself across (used between the three steps). */
+  .draw-line {
+    transform-origin: left center;
+    transform: scaleX(0);
+    transition: transform 1100ms cubic-bezier(0.65, 0, 0.35, 1) 200ms;
+  }
+  .is-visible .draw-line {
+    transform: scaleX(1);
+  }
+
+  .live-dot {
+    position: relative;
+  }
+  .live-dot::after {
+    content: '';
+    position: absolute;
+    inset: -4px;
+    border-radius: 999px;
+    border: 1.5px solid currentColor;
+    animation: vk-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+  }
 }
 
-.font-mono {
-  font-family: 'JetBrains Mono', monospace;
+@keyframes vk-sweep {
+  to { background-size: 100% 100%; color: #101B2A; }
+}
+@keyframes vk-enter-up {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes vk-pop {
+  from { opacity: 0; transform: scale(0.92); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes vk-ping {
+  0% { transform: scale(0.6); opacity: 0.8; }
+  80%, 100% { transform: scale(1.6); opacity: 0; }
 }
 
-/* Precision vector dot pattern — 100% flat vector, zero gradient */
-.bg-grid-dots {
-  background-color: #FAFAFA;
-  background-image: url("data:image/svg+xml,%3Csvg width='24' height='24' viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Ccircle cx='2' cy='2' r='1' fill='%23D4D4D8' fill-opacity='0.6'/%3E%3C/svg%3E");
-}
-
-/* Precision architectural line grid — zero gradient */
-.bg-grid-lines {
-  background-color: #FAFAFA;
-  background-image: url("data:image/svg+xml,%3Csvg width='40' height='40' viewBox='0 0 40 40' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M40 0L0 0 0 40' fill='none' stroke='%23EAEAEB' stroke-width='0.8'/%3E%3C/svg%3E");
-}
-
-/* Rounded, soft input focus states - strictly monochrome */
-input:focus, select:focus, textarea:focus {
-  outline: 2px solid #0A0A0A !important;
-  outline-offset: 1px;
-}
-
-/* Minimal subtle scrollbars */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: #FAFAFA;
-}
-
-::-webkit-scrollbar-thumb {
-  background: #D4D4D8;
-  border-radius: 9999px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: #A1A1AA;
+@media (prefers-reduced-motion: reduce) {
+  .marker-sweep { animation: none; background-size: 100% 100%; color: #101B2A; }
+  .hl { transition: none; }
+  .reveal { opacity: 1; transform: none; transition: none; }
+  .enter-up, .pop-in { animation: none; }
+  .expand { transition: none; }
+  .draw-line { transform: scaleX(1); transition: none; }
+  .live-dot::after { animation: none; display: none; }
 }

@@ -1,11 +1,23 @@
 const API_BASE = `${(import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080').replace(/\/api\/?$/, '')}/api`;
 
-export type QuestionType = 'TEXT' | 'NUMBER' | 'BOOLEAN' | 'CHOICE' | 'MULTIPLE_CHOICE';
+// Must match the backend's QuestionType enum (VoidKey-backend .../form/QuestionType.java).
+// The backend stores no answer options yet, so choice-style types are answered as free text.
+export type QuestionType =
+  | 'SHORT_TEXT'
+  | 'PARAGRAPH'
+  | 'DATE'
+  | 'MULTIPLE_CHOICE'
+  | 'CHECKBOXES'
+  | 'DROPDOWN'
+  | 'FILE_UPLOAD';
+
+// Must match LogicEvaluator.Operator in the backend.
+export type LogicOperator = 'EQUALS' | 'CONTAINS' | 'GREATER_THAN' | 'LESS_THAN';
 
 export interface LogicRule {
   type: 'RULE';
   questionId: number;
-  operator: 'EQUALS' | 'NOT_EQUALS' | 'CONTAINS' | 'IS_TRUE' | 'IS_FALSE';
+  operator: LogicOperator;
   expectedValue: string;
 }
 
@@ -139,6 +151,11 @@ async function handleResponse<T>(res: Response, isAuthRequest = false): Promise<
         errorMsg = data.message;
       } else if (data.error) {
         errorMsg = data.error;
+      } else if (data && typeof data === 'object') {
+        // Field checks come back as { field: "reason", ... }, e.g.
+        // { "password": "Password must be at least 8 characters" }.
+        const reasons = Object.values(data).filter((v): v is string => typeof v === 'string');
+        if (reasons.length > 0) errorMsg = reasons.join(' ');
       }
     } catch {
       // Body not JSON
@@ -290,6 +307,15 @@ export const api = {
     const res = await fetch(`${API_BASE}/forms/${formId}/agent/analyze`, {
       method: 'POST',
       headers: getHeaders(true),
+    });
+    const decisions = await handleResponse<AgentDecisionDto[]>(res);
+    return decisions.map(toAgentDecision);
+  },
+
+  /** Saved suggestions still waiting for review (does not run a new check). */
+  async getPendingDecisions(formId: number): Promise<AgentDecision[]> {
+    const res = await fetch(`${API_BASE}/forms/${formId}/agent/decisions`, {
+      headers: getHeaders(),
     });
     const decisions = await handleResponse<AgentDecisionDto[]>(res);
     return decisions.map(toAgentDecision);
