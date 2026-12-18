@@ -13,7 +13,15 @@ import type {
   AnswerDocument,
   AgentDecision,
 } from '../api/client';
-import { ADDABLE_QUESTION_TYPES, OPERATOR_LABELS, QUESTION_TYPE_LABELS } from '../api/labels';
+import {
+  ADDABLE_QUESTION_TYPES,
+  DEFAULT_OPTIONS,
+  OPERATOR_LABELS,
+  QUESTION_TYPE_LABELS,
+  formatAnswer,
+  isChoiceType,
+  operatorLabel,
+} from '../api/labels';
 import { PageTopBar } from '../components/AppShell';
 import { LogicDiagram } from '../components/LogicDiagram';
 import { Button } from '../components/ui/Button';
@@ -32,6 +40,8 @@ import {
 } from '../components/ui/Table';
 import {
   ArrowLeft,
+  ArrowUp,
+  ArrowDown,
   Plus,
   Trash2,
   ChevronUp,
@@ -123,7 +133,7 @@ const RuleSentenceNode: React.FC<{
   if (node.type === 'RULE') {
     const targetQ = questionMap.get(node.questionId);
     const label = targetQ ? `"${targetQ.label}"` : `Question #${node.questionId}`;
-    const opLabel = OPERATOR_LABELS[node.operator];
+    const opLabel = operatorLabel(node.operator, targetQ);
 
     return (
       <span>
@@ -209,7 +219,7 @@ export const FormBuilderPage: React.FC = () => {
 
   // 4. Mutations
   const addQuestionMutation = useMutation({
-    mutationFn: (newQ: { type: QuestionType; label: string; required: boolean }) =>
+    mutationFn: (newQ: { type: QuestionType; label: string; required: boolean; options?: string[] }) =>
       api.addQuestion(formId, newQ),
     onSuccess: (created) => {
       queryClient.setQueryData(['form', formId], (old: FormDetail | undefined) => {
@@ -233,7 +243,7 @@ export const FormBuilderPage: React.FC = () => {
   });
 
   const updateQuestionMutation = useMutation({
-    mutationFn: ({ qId, q }: { qId: number; q: { label: string; required: boolean } }) =>
+    mutationFn: ({ qId, q }: { qId: number; q: { label: string; required: boolean; options?: string[] } }) =>
       api.updateQuestion(formId, qId, q),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['form', formId] });
@@ -343,6 +353,7 @@ export const FormBuilderPage: React.FC = () => {
       type,
       label: `Untitled question ${questions.length + 1}`,
       required: false,
+      ...(isChoiceType(type) ? { options: DEFAULT_OPTIONS } : {}),
     });
   };
 
@@ -624,6 +635,9 @@ export const FormBuilderPage: React.FC = () => {
                 question={selectedQuestion}
                 allQuestions={questions}
                 isSavingQuestion={updateQuestionMutation.isPending}
+                saveError={
+                  updateQuestionMutation.error instanceof Error ? updateQuestionMutation.error.message : null
+                }
                 isSavingLogic={setLogicMutation.isPending}
                 onUpdate={(updated) =>
                   updateQuestionMutation.mutate({ qId: selectedQuestion.id, q: updated })
@@ -766,7 +780,7 @@ export const FormBuilderPage: React.FC = () => {
                         return (
                           <TableCell key={q.id} className="max-w-[220px] truncate">
                             {val !== undefined && val !== '' ? (
-                              String(val)
+                              formatAnswer(String(val))
                             ) : (
                               <span className="text-[#71717A]">—</span>
                             )}
@@ -1030,18 +1044,20 @@ interface QuestionEditorCardProps {
   question: Question;
   allQuestions: Question[];
   isSavingQuestion: boolean;
+  saveError: string | null;
   isSavingLogic: boolean;
-  onUpdate: (data: { label: string; required: boolean }) => void;
+  onUpdate: (data: { label: string; required: boolean; options?: string[] }) => void;
   onDelete: () => void;
   onSaveLogic: (logic: LogicNode | null) => void;
 }
 
 function createDefaultRule(otherQuestions: Question[]): LogicRule {
+  const first = otherQuestions[0];
   return {
     type: 'RULE',
-    questionId: otherQuestions[0]?.id ?? 0,
+    questionId: first?.id ?? 0,
     operator: 'EQUALS',
-    expectedValue: '',
+    expectedValue: first && isChoiceType(first.type) ? (first.options[0] ?? '') : '',
   };
 }
 
@@ -1054,13 +1070,24 @@ const LogicGroupEditor: React.FC<{
 }> = ({ node, otherQuestions, onChange, onRemove, depth = 0 }) => {
   if (node.type === 'RULE') {
     const isNumeric = node.operator === 'GREATER_THAN' || node.operator === 'LESS_THAN';
+    const source = otherQuestions.find((q) => q.id === node.questionId);
+    const choice = !!source && isChoiceType(source.type);
     return (
       <div className="p-3 bg-[#FAFAF9] border border-[#E4E4E7] rounded-[6px] space-y-2.5">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <Select
             label="Question"
             value={node.questionId}
-            onChange={(e) => onChange({ ...node, questionId: Number(e.target.value) })}
+            onChange={(e) => {
+              const nextId = Number(e.target.value);
+              const next = otherQuestions.find((q) => q.id === nextId);
+              // A choice question is matched against one of its options with "is".
+              onChange(
+                next && isChoiceType(next.type)
+                  ? { ...node, questionId: nextId, operator: 'EQUALS', expectedValue: next.options[0] ?? '' }
+                  : { ...node, questionId: nextId }
+              );
+            }}
           >
             {otherQuestions.map((q) => (
               <option key={q.id} value={q.id}>
@@ -1076,20 +1103,41 @@ const LogicGroupEditor: React.FC<{
               onChange({ ...node, operator: e.target.value as LogicRule['operator'] })
             }
           >
-            {(Object.keys(OPERATOR_LABELS) as LogicRule['operator'][]).map((op) => (
-              <option key={op} value={op}>
-                {OPERATOR_LABELS[op]}
-              </option>
-            ))}
+            {choice ? (
+              <option value="EQUALS">{source?.type === 'CHECKBOXES' ? 'includes' : 'is'}</option>
+            ) : (
+              (Object.keys(OPERATOR_LABELS) as LogicRule['operator'][]).map((op) => (
+                <option key={op} value={op}>
+                  {OPERATOR_LABELS[op]}
+                </option>
+              ))
+            )}
           </Select>
 
-          <Input
-            label="Value"
-            type={isNumeric ? 'number' : 'text'}
-            value={node.expectedValue}
-            onChange={(e) => onChange({ ...node, expectedValue: e.target.value })}
-            placeholder={isNumeric ? 'e.g. 60' : 'e.g. Yes'}
-          />
+          {choice ? (
+            <Select
+              label="Option"
+              value={node.expectedValue}
+              onChange={(e) => onChange({ ...node, operator: 'EQUALS', expectedValue: e.target.value })}
+            >
+              {!source.options.includes(node.expectedValue) && (
+                <option value={node.expectedValue}>{node.expectedValue || 'Pick an option'}</option>
+              )}
+              {source.options.map((o) => (
+                <option key={o} value={o}>
+                  {o}
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <Input
+              label="Value"
+              type={isNumeric ? 'number' : 'text'}
+              value={node.expectedValue}
+              onChange={(e) => onChange({ ...node, expectedValue: e.target.value })}
+              placeholder={isNumeric ? 'e.g. 60' : 'e.g. Yes'}
+            />
+          )}
         </div>
 
         {onRemove && (
@@ -1209,10 +1257,113 @@ const LogicGroupEditor: React.FC<{
   );
 };
 
+/** Same rules as the backend (QuestionOptions.clean), so problems show before saving. */
+function checkOptions(options: string[]): string | null {
+  const trimmed = options.map((o) => o.trim());
+  if (trimmed.some((o) => o === '')) return 'Options can\'t be empty.';
+  if (trimmed.length < 2) return 'Add at least 2 options.';
+  if (trimmed.length > 50) return 'A question can have at most 50 options.';
+  if (trimmed.some((o) => o.length > 200)) return 'Options can be at most 200 characters.';
+  const seen = new Set<string>();
+  for (const o of trimmed) {
+    const key = o.toLowerCase();
+    if (seen.has(key)) return `"${o}" is listed twice.`;
+    seen.add(key);
+  }
+  return null;
+}
+
+const OptionsEditor: React.FC<{
+  type: QuestionType;
+  options: string[];
+  onChange: (next: string[]) => void;
+  problem: string | null;
+}> = ({ type, options, onChange, problem }) => {
+  const marker =
+    type === 'CHECKBOXES' ? (
+      <span className="w-3.5 h-3.5 rounded-[3px] border-[1.5px] border-[#A1A1AA] shrink-0" aria-hidden="true" />
+    ) : type === 'MULTIPLE_CHOICE' ? (
+      <span className="w-3.5 h-3.5 rounded-full border-[1.5px] border-[#A1A1AA] shrink-0" aria-hidden="true" />
+    ) : null;
+
+  const set = (i: number, value: string) => onChange(options.map((o, j) => (j === i ? value : o)));
+  const move = (i: number, d: -1 | 1) => {
+    const j = i + d;
+    if (j < 0 || j >= options.length) return;
+    const next = [...options];
+    [next[i], next[j]] = [next[j], next[i]];
+    onChange(next);
+  };
+
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-[13px] font-medium text-[#18181B] mb-1.5">Options</legend>
+      {options.map((o, i) => (
+        <div key={i} className="flex items-center gap-2">
+          {marker ?? <span className="w-5 text-[12px] text-[#71717A] tabular-nums shrink-0">{i + 1}.</span>}
+          <input
+            value={o}
+            onChange={(e) => set(i, e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                onChange([...options.slice(0, i + 1), '', ...options.slice(i + 1)]);
+              }
+            }}
+            aria-label={`Option ${i + 1}`}
+            maxLength={200}
+            className="h-9 flex-1 min-w-0 px-3 bg-white border border-[#E4E4E7] rounded-[6px] text-[13px] text-[#18181B] focus:border-[#CC4A33]"
+          />
+          <button
+            type="button"
+            onClick={() => move(i, -1)}
+            disabled={i === 0}
+            aria-label={`Move option ${i + 1} up`}
+            className="p-1.5 rounded text-[#52525B] hover:bg-[#F4F4F5] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+          >
+            <ArrowUp size={13} />
+          </button>
+          <button
+            type="button"
+            onClick={() => move(i, 1)}
+            disabled={i === options.length - 1}
+            aria-label={`Move option ${i + 1} down`}
+            className="p-1.5 rounded text-[#52525B] hover:bg-[#F4F4F5] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+          >
+            <ArrowDown size={13} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onChange(options.filter((_, j) => j !== i))}
+            disabled={options.length <= 2}
+            aria-label={`Remove option ${i + 1}`}
+            title={options.length <= 2 ? 'A choice question needs at least 2 options' : 'Remove option'}
+            className="p-1.5 rounded text-[#991B1B] hover:bg-[#FEF2F2] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      ))}
+      <div className="flex items-center justify-between gap-3 pt-0.5">
+        <button
+          type="button"
+          onClick={() => onChange([...options, `Option ${options.length + 1}`])}
+          disabled={options.length >= 50}
+          className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#CC4A33] hover:underline cursor-pointer disabled:opacity-40"
+        >
+          <Plus size={13} /> Add option
+        </button>
+        {problem && <span className="text-[12px] text-[#991B1B]">{problem}</span>}
+      </div>
+    </fieldset>
+  );
+};
+
 const QuestionEditorCard: React.FC<QuestionEditorCardProps> = ({
   question,
   allQuestions,
   isSavingQuestion,
+  saveError,
   isSavingLogic,
   onUpdate,
   onDelete,
@@ -1220,6 +1371,11 @@ const QuestionEditorCard: React.FC<QuestionEditorCardProps> = ({
 }) => {
   const [label, setLabel] = useState(question.label);
   const [required, setRequired] = useState(question.required);
+  const hasOptions = isChoiceType(question.type);
+  const [options, setOptions] = useState<string[]>(
+    question.options?.length ? question.options : DEFAULT_OPTIONS
+  );
+  const optionsProblem = hasOptions ? checkOptions(options) : null;
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const otherQuestions = allQuestions.filter((q) => q.id !== question.id);
@@ -1262,8 +1418,12 @@ const QuestionEditorCard: React.FC<QuestionEditorCardProps> = ({
 
   const handleSaveProperties = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!label.trim()) return;
-    onUpdate({ label: label.trim(), required });
+    if (!label.trim() || optionsProblem) return;
+    onUpdate({
+      label: label.trim(),
+      required,
+      ...(hasOptions ? { options: options.map((o) => o.trim()) } : {}),
+    });
   };
 
   const handleSaveLogicTree = () => {
@@ -1317,6 +1477,16 @@ const QuestionEditorCard: React.FC<QuestionEditorCardProps> = ({
             required
           />
 
+          {hasOptions && (
+            <OptionsEditor type={question.type} options={options} onChange={setOptions} problem={optionsProblem} />
+          )}
+
+          {saveError && (
+            <p className="text-[12.5px] text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded-[6px] px-3 py-2">
+              {saveError}
+            </p>
+          )}
+
           <div className="pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <Switch
               checked={required}
@@ -1325,7 +1495,7 @@ const QuestionEditorCard: React.FC<QuestionEditorCardProps> = ({
               description="Respondents must answer before submitting."
             />
 
-            <Button type="submit" variant="primary" size="md" disabled={isSavingQuestion}>
+            <Button type="submit" variant="primary" size="md" disabled={isSavingQuestion || !!optionsProblem}>
               {isSavingQuestion && <Loader2 size={14} className="animate-spin" />}
               <span>{isSavingQuestion ? 'Saving...' : 'Save question'}</span>
             </Button>

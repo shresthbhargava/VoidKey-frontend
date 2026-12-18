@@ -1,7 +1,7 @@
 import React from 'react';
 import { ArrowRight, GitBranch } from 'lucide-react';
 import type { LogicNode, Question } from '../api/client';
-import { OPERATOR_LABELS } from '../api/labels';
+import { operatorLabel } from '../api/labels';
 import { Badge } from './ui/Badge';
 
 interface LogicDiagramProps {
@@ -20,7 +20,7 @@ function formatRuleShort(node: LogicNode, byId: Map<number, Question>): string {
   if (node.type === 'RULE') {
     const q = byId.get(node.questionId);
     const name = q ? `"${q.label}"` : `Question #${node.questionId}`;
-    return `${name} ${OPERATOR_LABELS[node.operator]} "${node.expectedValue}"`;
+    return `${name} ${operatorLabel(node.operator, q)} "${node.expectedValue}"`;
   }
   const joiner = node.combinator === 'ALL' ? ' and ' : ' or ';
   return node.children.map((c) => formatRuleShort(c, byId)).join(joiner);

@@ -2,10 +2,10 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api } from '../api/client';
 import type { FormDetail, LogicNode, Question } from '../api/client';
-import { ruleMatches } from '../api/labels';
+import { joinCheckboxAnswer, ruleMatches, splitCheckboxAnswer } from '../api/labels';
 import { VoidKeyLogo } from '../components/VoidKeyLogo';
 import { Button } from '../components/ui/Button';
-import { CheckCircle2, AlertCircle, Loader2, Lock } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Loader2, Lock, ChevronDown } from 'lucide-react';
 
 /** Same semantics as the backend's LogicEvaluator: an empty group never matches. */
 function nodeMatches(node: LogicNode, answers: Record<number, string>): boolean {
@@ -37,6 +37,64 @@ function visibleQuestionIds(questions: Question[], answers: Record<number, strin
 
 const FIELD =
   'w-full bg-white border rounded-[8px] text-[15px] text-[#18181B] placeholder-[#89919E] px-3.5 transition-colors focus:border-[#CC4A33]';
+
+/** Radio buttons (one answer) or checkboxes (any number, stored one per line in option order). */
+const ChoiceGroup: React.FC<{
+  question: Question;
+  inputId: string;
+  value: string;
+  invalid: boolean;
+  onChange: (value: string) => void;
+}> = ({ question, inputId, value, invalid, onChange }) => {
+  const multi = question.type === 'CHECKBOXES';
+  const ticked = new Set(multi ? splitCheckboxAnswer(value) : value ? [value] : []);
+
+  const toggle = (option: string) => {
+    if (!multi) {
+      onChange(option);
+      return;
+    }
+    const next = new Set(ticked);
+    if (next.has(option)) next.delete(option);
+    else next.add(option);
+    onChange(joinCheckboxAnswer(question.options, next));
+  };
+
+  return (
+    <div
+      id={inputId}
+      role={multi ? 'group' : 'radiogroup'}
+      aria-labelledby={`${inputId}-label`}
+      aria-invalid={invalid}
+      tabIndex={-1}
+      className="space-y-2 outline-none"
+    >
+      {multi && <p className="text-[13px] text-[#67707E] -mt-1">Pick all that apply.</p>}
+      {question.options.map((option, i) => {
+        const on = ticked.has(option);
+        return (
+          <label
+            key={option}
+            className={`flex items-center gap-3 min-h-11 px-3.5 py-2 rounded-[8px] border cursor-pointer transition-colors ${
+              on ? 'border-[#CC4A33] bg-[#FDF3F1]' : 'border-[#D9D6CC] bg-white hover:border-[#B8B4A8]'
+            }`}
+          >
+            <input
+              type={multi ? 'checkbox' : 'radio'}
+              name={`${inputId}-choice`}
+              value={option}
+              checked={on}
+              onChange={() => toggle(option)}
+              id={`${inputId}-opt-${i}`}
+              className="w-[18px] h-[18px] accent-[#CC4A33] shrink-0 cursor-pointer"
+            />
+            <span className="text-[15px] text-[#18181B] leading-snug">{option}</span>
+          </label>
+        );
+      })}
+    </div>
+  );
+};
 
 export const PublicFormPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -208,15 +266,58 @@ export const PublicFormPage: React.FC = () => {
             key={q.id}
             className={`card p-6 sm:p-7 space-y-3 ${errorMsg ? 'ring-1 ring-[#D92D20]' : ''}`}
           >
-            <label htmlFor={inputId} className="flex gap-3 text-[16px] font-medium leading-snug">
-              <span className="text-[#CC4A33] tabular-nums">{index + 1}.</span>
-              <span>
-                {q.label}
-                {q.required && <span className="text-[#B42318] ml-1">*</span>}
-              </span>
-            </label>
+            {(() => {
+              const heading = (
+                <>
+                  <span className="text-[#CC4A33] tabular-nums">{index + 1}.</span>
+                  <span>
+                    {q.label}
+                    {q.required && <span className="text-[#B42318] ml-1">*</span>}
+                  </span>
+                </>
+              );
+              return q.type === 'MULTIPLE_CHOICE' || q.type === 'CHECKBOXES' ? (
+                <div id={`${inputId}-label`} className="flex gap-3 text-[16px] font-medium leading-snug">
+                  {heading}
+                </div>
+              ) : (
+                <label htmlFor={inputId} className="flex gap-3 text-[16px] font-medium leading-snug">
+                  {heading}
+                </label>
+              );
+            })()}
 
-            {q.type === 'PARAGRAPH' ? (
+            {q.type === 'MULTIPLE_CHOICE' || q.type === 'CHECKBOXES' ? (
+              <ChoiceGroup
+                question={q}
+                inputId={inputId}
+                value={val}
+                invalid={!!errorMsg}
+                onChange={(v) => handleAnswerChange(q.id, v)}
+              />
+            ) : q.type === 'DROPDOWN' ? (
+              <div className="relative max-w-[360px]">
+                <select
+                  id={inputId}
+                  value={val}
+                  onChange={(e) => handleAnswerChange(q.id, e.target.value)}
+                  aria-invalid={!!errorMsg}
+                  className={`${FIELD} ${border} h-11 appearance-none pr-10 cursor-pointer ${val ? '' : 'text-[#89919E]'}`}
+                >
+                  <option value="">Choose</option>
+                  {q.options.map((o) => (
+                    <option key={o} value={o} className="text-[#18181B]">
+                      {o}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  size={16}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#67707E] pointer-events-none"
+                  aria-hidden="true"
+                />
+              </div>
+            ) : q.type === 'PARAGRAPH' ? (
               <textarea
                 id={inputId}
                 rows={4}

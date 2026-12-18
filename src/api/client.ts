@@ -1,7 +1,6 @@
 const API_BASE = `${(import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080').replace(/\/api\/?$/, '')}/api`;
 
 // Must match the backend's QuestionType enum (VoidKey-backend .../form/QuestionType.java).
-// The backend stores no answer options yet, so choice-style types are answered as free text.
 export type QuestionType =
   | 'SHORT_TEXT'
   | 'PARAGRAPH'
@@ -36,6 +35,8 @@ export interface Question {
   required: boolean;
   orderIndex: number;
   logicJson: LogicNode | null;
+  /** Choices of a multiple choice, checkbox or dropdown question; empty for other types. */
+  options: string[];
 }
 
 export interface FormSummary {
@@ -226,7 +227,10 @@ export const api = {
   },
 
   // Questions
-  async addQuestion(formId: number, q: { type: QuestionType; label: string; required: boolean }): Promise<Question> {
+  async addQuestion(
+    formId: number,
+    q: { type: QuestionType; label: string; required: boolean; options?: string[] }
+  ): Promise<Question> {
     const res = await fetch(`${API_BASE}/forms/${formId}/questions`, {
       method: 'POST',
       headers: getHeaders(true),
@@ -235,7 +239,11 @@ export const api = {
     return handleResponse<Question>(res);
   },
 
-  async updateQuestion(formId: number, questionId: number, q: { label: string; required: boolean }): Promise<Question> {
+  async updateQuestion(
+    formId: number,
+    questionId: number,
+    q: { label: string; required: boolean; options?: string[] }
+  ): Promise<Question> {
     const res = await fetch(`${API_BASE}/forms/${formId}/questions/${questionId}`, {
       method: 'PUT',
       headers: getHeaders(true),
