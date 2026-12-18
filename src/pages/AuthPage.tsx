@@ -52,9 +52,14 @@ export const AuthPage: React.FC = () => {
       return;
     }
 
-    // Matches the backend's sign-up rule (SignupRequest: at least 8 characters).
+    // Matches the backend's sign-up rules (SignupRequest): 8 characters at least, and at
+    // most 72 bytes, the part of a password BCrypt actually reads.
     if (mode === 'signup' && password.length < 8) {
       setError('Password must be at least 8 characters.');
+      return;
+    }
+    if (mode === 'signup' && new TextEncoder().encode(password).length > 72) {
+      setError('Password can be at most 72 characters.');
       return;
     }
 
@@ -169,7 +174,7 @@ export const AuthPage: React.FC = () => {
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder={mode === 'signup' ? 'At least 8 characters' : 'Your password'}
+            placeholder={mode === 'signup' ? '8 to 72 characters' : 'Your password'}
             required
             autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
           />
