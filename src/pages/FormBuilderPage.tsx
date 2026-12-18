@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type {
@@ -23,6 +23,7 @@ import {
   operatorLabel,
 } from '../api/labels';
 import { PageTopBar } from '../components/AppShell';
+import { DeleteFormDialog } from '../components/DeleteFormDialog';
 import { LogicDiagram } from '../components/LogicDiagram';
 import { Button } from '../components/ui/Button';
 import { Input, Select } from '../components/ui/Input';
@@ -274,6 +275,9 @@ export const FormBuilderPage: React.FC = () => {
     },
   });
 
+  const [confirmDeleteForm, setConfirmDeleteForm] = useState(false);
+  const navigate = useNavigate();
+
   const publishMutation = useMutation({
     mutationFn: () => api.publishForm(formId),
     onSuccess: () => {
@@ -463,8 +467,27 @@ export const FormBuilderPage: React.FC = () => {
               <span>Publish</span>
             </Button>
           )}
+
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setConfirmDeleteForm(true)}
+            aria-label="Delete form"
+            title="Delete form"
+          >
+            <Trash2 size={14} className="text-[#991B1B]" />
+          </Button>
         </div>
       </header>
+
+      {confirmDeleteForm && (
+        <DeleteFormDialog
+          form={{ id: form.id, title: form.title }}
+          responseCount={responses?.length}
+          onClose={() => setConfirmDeleteForm(false)}
+          onDeleted={() => navigate('/dashboard', { replace: true })}
+        />
+      )}
 
       {/* Tabs Bar */}
       <div className="bg-white border-b border-[#E4E4E7] px-6">

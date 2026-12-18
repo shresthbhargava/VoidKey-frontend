@@ -218,6 +218,15 @@ export const api = {
     return handleResponse<FormSummary>(res);
   },
 
+  /** Permanently deletes the form and everything collected with it (owner only). */
+  async deleteForm(id: number): Promise<void> {
+    const res = await fetch(`${API_BASE}/forms/${id}`, {
+      method: 'DELETE',
+      headers: getHeaders(true),
+    });
+    return handleResponse<void>(res);
+  },
+
   async publishForm(id: number): Promise<FormSummary> {
     const res = await fetch(`${API_BASE}/forms/${id}/publish`, {
       method: 'PATCH',

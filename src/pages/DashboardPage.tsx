@@ -5,6 +5,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import type { FormSummary } from '../api/client';
 import { PageTopBar } from '../components/AppShell';
+import { DeleteFormDialog } from '../components/DeleteFormDialog';
 import { useAuth } from '../context/AuthContext';
 import { Button } from '../components/ui/Button';
 import { Input, Textarea } from '../components/ui/Input';
@@ -29,6 +30,7 @@ import {
   Loader2,
   AlertCircle,
   FolderOpen,
+  Trash2,
   FileText,
 } from 'lucide-react';
 
@@ -148,6 +150,8 @@ export const DashboardPage: React.FC = () => {
       setCreateError(err.message || 'Failed to create form.');
     },
   });
+
+  const [deleteTarget, setDeleteTarget] = useState<FormSummary | null>(null);
 
   // Publish Form Mutation
   const publishMutation = useMutation({
@@ -544,6 +548,19 @@ export const DashboardPage: React.FC = () => {
                                 <span>Publish</span>
                               </button>
                             )}
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                setDeleteTarget(form);
+                              }}
+                              className="w-full flex items-center gap-2 px-3 py-1.5 text-[13px] text-[#991B1B] hover:bg-[#FEF2F2] border-t border-[#E4E4E7] mt-1 pt-1.5 cursor-pointer text-left"
+                            >
+                              <Trash2 size={14} />
+                              <span>Delete</span>
+                            </button>
                           </div>,
                           document.body
                         )}
@@ -556,6 +573,15 @@ export const DashboardPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {deleteTarget && (
+        <DeleteFormDialog
+          form={{ id: deleteTarget.id, title: deleteTarget.title }}
+          responseCount={deleteTarget.responseCount}
+          onClose={() => setDeleteTarget(null)}
+          onDeleted={() => setDeleteTarget(null)}
+        />
+      )}
 
       {/* Create Form Dialog */}
       {isCreateModalOpen && (
