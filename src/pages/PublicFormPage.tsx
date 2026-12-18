@@ -5,7 +5,7 @@ import type { FormDetail, LogicNode, Question } from '../api/client';
 import { joinCheckboxAnswer, ruleMatches, splitCheckboxAnswer } from '../api/labels';
 import { VoidKeyLogo } from '../components/VoidKeyLogo';
 import { Button } from '../components/ui/Button';
-import { CheckCircle2, AlertCircle, Loader2, Lock, ChevronDown } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Loader2, Lock, ChevronDown, EyeOff } from 'lucide-react';
 
 /** Same semantics as the backend's LogicEvaluator: an empty group never matches. */
 function nodeMatches(node: LogicNode, answers: Record<number, string>): boolean {
@@ -128,6 +128,8 @@ export const PublicFormPage: React.FC = () => {
     () => [...(form?.questions ?? [])].sort((a, b) => a.orderIndex - b.orderIndex),
     [form],
   );
+  // A draft can be looked at (the owner previewing it) but takes no answers until published.
+  const isDraft = form?.status === 'DRAFT';
   const visible = useMemo(() => visibleQuestionIds(questions, answers), [questions, answers]);
   const shownQuestions = questions.filter((q) => visible.has(q.id));
   const answeredCount = shownQuestions.filter((q) => (answers[q.id] ?? '').trim() !== '').length;
@@ -145,7 +147,7 @@ export const PublicFormPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form) return;
+    if (!form || isDraft) return;
 
     const errors: Record<number, string> = {};
     for (const q of shownQuestions) {
@@ -254,6 +256,22 @@ export const PublicFormPage: React.FC = () => {
           </div>
         </div>
       </header>
+
+      {isDraft && (
+        <div
+          role="status"
+          className="card p-4 sm:p-5 border-[#FEDF89] bg-[#FFFAEB] text-[14px] text-[#93370D] flex gap-3"
+        >
+          <EyeOff size={18} className="shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="space-y-0.5">
+            <p className="font-semibold">This form isn't published yet</p>
+            <p className="leading-relaxed">
+              You can look through the questions, but answers can't be sent until the owner publishes it.
+              If this is your form, open it in VoidKey and click Publish.
+            </p>
+          </div>
+        </div>
+      )}
 
       {shownQuestions.map((q, index) => {
         const val = answers[q.id] ?? '';
@@ -373,10 +391,14 @@ export const PublicFormPage: React.FC = () => {
         <span className="text-[13px] text-[#67707E]">
           {answeredCount} of {shownQuestions.length} answered
         </span>
-        <Button type="submit" variant="primary" size="lg" disabled={submitting} className="min-w-[140px]">
-          {submitting && <Loader2 size={15} className="animate-spin" />}
-          <span>{submitting ? 'Sending…' : 'Submit'}</span>
-        </Button>
+        {isDraft ? (
+          <span className="text-[13px] font-medium text-[#93370D]">Preview only: not published yet</span>
+        ) : (
+          <Button type="submit" variant="primary" size="lg" disabled={submitting} className="min-w-[140px]">
+            {submitting && <Loader2 size={15} className="animate-spin" />}
+            <span>{submitting ? 'Sending…' : 'Submit'}</span>
+          </Button>
+        )}
       </div>
 
       <p className="pt-6 text-center text-[12px] text-[#89919E]">
